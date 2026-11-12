@@ -1,0 +1,6 @@
+{
+  "name": "CareSaathi — Homecare Management SaaS",
+  "description": "Enterprise home healthcare agency management platform for India. Manage patient records, caregiver scheduling, recurring home visits, and operational dispatch.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

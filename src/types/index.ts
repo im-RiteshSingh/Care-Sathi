@@ -1,0 +1,175 @@
+export type UserRole = 'OWNER' | 'ADMIN' | 'STAFF';
+
+export type AppointmentStatus =
+  | 'Scheduled'
+  | 'Confirmed'
+  | 'In Progress'
+  | 'Completed'
+  | 'Cancelled'
+  | 'No-show';
+
+export type StaffType =
+  | 'Nurse'
+  | 'Caregiver'
+  | 'Physiotherapist'
+  | 'Patient attendant';
+
+export type StaffStatus = 'Active' | 'On Leave' | 'Inactive';
+
+export type PatientStatus = 'Active' | 'On-hold' | 'Inactive';
+
+export interface ServiceItem {
+  id: string;
+  agencyId?: string;
+  name: string;
+  category: string;
+  durationMinutes: number;
+  baseRateINR: number;
+  billingType: 'per_visit' | 'daily' | 'monthly';
+  description: string;
+  requiredStaffType: StaffType;
+  isActive: boolean;
+}
+
+export interface StaffMember {
+  id: string;
+  agencyId?: string;
+  name: string;
+  email: string;
+  phone: string;
+  type: StaffType;
+  skills: string[];
+  status: StaffStatus;
+  experienceYears: number;
+  rating: number;
+  shift: string;
+  joinedDate: string;
+  leaveDates: string[];
+  assignedAppointmentsCount: number;
+  city: string;
+}
+
+export interface PatientEmergencyContact {
+  name: string;
+  relation: string;
+  phone: string;
+}
+
+export interface Patient {
+  id: string;
+  agencyId?: string;
+  name: string;
+  age: number;
+  gender: 'Male' | 'Female' | 'Other';
+  phone: string;
+  contactPerson: string;
+  contactPersonPhone: string;
+  contactPersonRelation: string;
+  address: string;
+  locality: string;
+  city: string;
+  pincode: string;
+  landmark?: string;
+  medicalConditions: string[];
+  allergies?: string;
+  servicesRequested: string[];
+  status: PatientStatus;
+  registeredDate: string;
+  notes?: string;
+  emergencyContact: PatientEmergencyContact;
+}
+
+export interface RecurrenceConfig {
+  frequency: 'daily' | 'weekly' | 'custom_days';
+  daysOfWeek: number[]; // 0=Sun, 1=Mon, ..., 6=Sat
+  startDate: string;
+  endDate: string;
+}
+
+export interface ClinicalVitals {
+  bloodPressure?: string;
+  pulse?: number;
+  bloodSugar?: number;
+  spo2?: number;
+  temperature?: string;
+}
+
+export interface ActivityLogEntry {
+  id: string;
+  agencyId?: string;
+  actorId?: string;
+  actorRole?: UserRole;
+  timestamp: string;
+  type: 'STATUS_CHANGE' | 'ASSIGNMENT' | 'CREATED' | 'VITALS_LOGGED' | 'ISSUE_REPORTED' | 'NOTE_ADDED';
+  action: string;
+  actor: string;
+  details?: string;
+  previousValue?: string;
+  newValue?: string;
+}
+
+export interface Appointment {
+  id: string;
+  agencyId?: string;
+  patientId: string;
+  patientName: string;
+  patientPhone: string;
+  patientAddress: string;
+  serviceId: string;
+  serviceName: string;
+  caregiverId?: string;
+  caregiverName?: string;
+  caregiverPhone?: string;
+  date: string; // YYYY-MM-DD
+  startTime: string; // HH:mm
+  durationMinutes: number;
+  endTime: string; // HH:mm
+  status: AppointmentStatus;
+  isRecurring: boolean;
+  recurrenceConfig?: RecurrenceConfig;
+  parentRecurringId?: string;
+  notes?: string;
+  clinicalVitals?: ClinicalVitals;
+  visitNotes?: string;
+  reportedIssue?: string;
+  reportedIssueAt?: string;
+  startedAt?: string;
+  completedAt?: string;
+  cancelledAt?: string;
+  noShowAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  activityLog?: ActivityLogEntry[];
+}
+
+export interface AgencySettings {
+  id?: string;
+  agencyId?: string;
+  agencyName: string;
+  tagline: string;
+  registrationNumber: string;
+  gstin: string;
+  contactEmail: string;
+  contactPhone: string;
+  emergencyHotline: string;
+  headquarters: string;
+  city: string;
+  currency: string;
+  autoConfirmOnline: boolean;
+  smsNotifications: boolean;
+  whatsappAlerts: boolean;
+}
+
+export interface UserSession {
+  token: string;
+  userId: string;
+  agencyId: string;
+  agencyName: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  staffId?: string;
+  expiresAt: number; // timestamp in ms
+  createdAt: number;
+}
+
