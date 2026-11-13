@@ -1,19 +1,12 @@
 import React, { useState } from 'react';
 import { UserRole, UserSession, AgencySettings } from '../../types';
-import { 
-  Building2, 
-  Bell, 
-  ChevronDown, 
-  UserCircle2, 
-  CheckCircle2, 
-  AlertCircle, 
-  Clock, 
-  ShieldCheck, 
-  UserCheck,
+import { getDisplayTodayLabel } from '../../services/validation';
+import {
+  Building2,
+  Bell,
+  ChevronDown,
+  ShieldCheck,
   LogOut,
-  Key,
-  ShieldAlert,
-  FileText
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -23,7 +16,6 @@ interface HeaderProps {
   activeTab: string;
   onNavigate: (tab: string) => void;
   unassignedCount: number;
-  onOpenAuthModal: () => void;
   onLogout: () => void;
   onOpenAuditLedger: () => void;
 }
@@ -35,48 +27,43 @@ export const Header: React.FC<HeaderProps> = ({
   activeTab,
   onNavigate,
   unassignedCount,
-  onOpenAuthModal,
   onLogout,
   onOpenAuditLedger,
 }) => {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
 
-  const roleStyles: Record<UserRole, { badge: string; label: string; icon: typeof ShieldCheck }> = {
-    OWNER: { badge: 'bg-teal-100 text-teal-900 border-teal-200', label: 'Agency Owner', icon: ShieldCheck },
-    ADMIN: { badge: 'bg-blue-100 text-blue-900 border-blue-200', label: 'Operations Admin', icon: UserCheck },
-    STAFF: { badge: 'bg-amber-100 text-amber-900 border-amber-200', label: 'Field Staff Nurse', icon: UserCircle2 },
+  const roleStyles: Record<UserRole, { badge: string; label: string; shortLabel: string }> = {
+    OWNER: { badge: 'bg-teal-100 text-teal-900 border-teal-200', label: 'Agency Owner', shortLabel: 'OWNER' },
+    ADMIN: { badge: 'bg-blue-100 text-blue-900 border-blue-200', label: 'Operations Admin', shortLabel: 'ADMIN' },
+    STAFF: { badge: 'bg-amber-100 text-amber-900 border-amber-200', label: 'Caregiver', shortLabel: 'CAREGIVER' },
   };
 
   const notifications = [
+    ...(unassignedCount > 0 && currentRole !== 'STAFF'
+      ? [
+          {
+            id: 'unassigned',
+            title: `${unassignedCount} Unassigned Visit${unassignedCount === 1 ? '' : 's'}`,
+            desc: 'Pending caregiver assignment in your agency dispatch queue.',
+            time: 'Action Needed',
+            urgent: true,
+            tab: 'appointments',
+          },
+        ]
+      : []),
     {
-      id: 'n1',
-      title: 'Unassigned Visit Pending',
-      desc: 'Harishchand Mukherjee needs a Physiotherapist at 16:30.',
-      time: '15m ago',
-      urgent: true,
-      tab: 'appointments',
-    },
-    {
-      id: 'n2',
-      title: 'Visit Lifecycle Signed Off',
-      desc: 'Sister Mary Kurian completed wound care for Anand Kumar Varma.',
-      time: '45m ago',
+      id: 'isolation',
+      title: 'Agency Workspace Active',
+      desc: `Data isolated for ${currentSession?.agencyName || agencySettings.agencyName}.`,
+      time: 'Verified',
       urgent: false,
-      tab: 'appointments',
-    },
-    {
-      id: 'n3',
-      title: 'Multi-Tenant Security',
-      desc: `Agency data isolated for ${currentSession?.agencyName || agencySettings.agencyName}.`,
-      time: 'Active',
-      urgent: false,
-      tab: 'settings',
+      tab: currentRole === 'OWNER' ? 'settings' : currentRole === 'STAFF' ? 'caregiver-portal' : 'dashboard',
     },
   ];
 
   const currentRoleStyle = roleStyles[currentRole] || roleStyles.OWNER;
-  const RoleIcon = currentRoleStyle.icon;
+  const todayLabel = getDisplayTodayLabel();
 
   return (
     <header className="sticky top-0 z-30 flex items-center justify-between gap-4 md:gap-8 px-4 md:px-6 py-2.5 bg-white border-b border-neutral-200 shadow-2xs">
@@ -87,13 +74,10 @@ export const Header: React.FC<HeaderProps> = ({
             CS
           </div>
           <div>
-            <div className="text-base font-bold tracking-tight text-neutral-900 leading-tight flex items-center gap-1.5">
-              <span>CareSaathi</span>
-              <span className="hidden sm:inline-block text-[10px] font-mono text-teal-800 bg-teal-50 border border-teal-200 px-1 py-0.2 rounded">
-                v2.0 RBAC
-              </span>
+            <div className="text-base font-bold tracking-tight text-neutral-900 leading-tight">
+              CareSaathi
             </div>
-            <div className="text-[11px] text-neutral-500 font-normal leading-none hidden sm:block truncate max-w-[200px]">
+            <div className="text-[11px] text-neutral-500 font-normal leading-none hidden sm:block truncate max-w-[220px]">
               {currentSession?.agencyName || agencySettings.agencyName}
             </div>
           </div>
@@ -103,12 +87,16 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Zone 2: Breadcrumb & Agency Operations Hotline */}
       <div className="hidden lg:flex items-center gap-2.5 text-xs text-neutral-500">
         <span className="font-semibold text-neutral-800 capitalize">{activeTab.replace('-', ' ')}</span>
+        {agencySettings.emergencyHotline && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="text-teal-800 font-medium">
+              Hotline: {agencySettings.emergencyHotline}
+            </span>
+          </>
+        )}
         <span aria-hidden="true">·</span>
-        <span className="text-teal-800 font-medium">
-          Hotline: {agencySettings.emergencyHotline}
-        </span>
-        <span aria-hidden="true">·</span>
-        <span className="font-mono text-neutral-700 tabular-nums">Nov 11, 2026</span>
+        <span className="font-mono text-neutral-700 tabular-nums">{todayLabel}</span>
       </div>
 
       {/* Zone 3: Authenticated User Session & Role Controls */}
@@ -122,7 +110,7 @@ export const Header: React.FC<HeaderProps> = ({
             title="Dispatch Alerts"
           >
             <Bell className="w-4 h-4" />
-            {unassignedCount > 0 && (
+            {unassignedCount > 0 && currentRole !== 'STAFF' && (
               <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white" />
             )}
           </button>
@@ -168,12 +156,12 @@ export const Header: React.FC<HeaderProps> = ({
               {currentSession?.name ? currentSession.name.split(' ').map((n) => n[0]).slice(0, 2).join('') : 'U'}
             </div>
             <div className="hidden sm:block min-w-0 pr-1">
-              <div className="text-xs font-bold text-neutral-900 leading-tight truncate max-w-[130px]">
+              <div className="text-xs font-bold text-neutral-900 leading-tight truncate max-w-[140px]">
                 {currentSession?.name || 'Authorized User'}
               </div>
               <div className="flex items-center gap-1 mt-0.5">
                 <span className={`text-[9px] font-semibold uppercase px-1.5 py-0.2 rounded border ${currentRoleStyle.badge}`}>
-                  {currentRole}
+                  {currentRoleStyle.shortLabel}
                 </span>
               </div>
             </div>
@@ -199,19 +187,16 @@ export const Header: React.FC<HeaderProps> = ({
               {/* Security info */}
               <div className="p-3 space-y-1 text-[11px] text-neutral-600">
                 <div className="flex items-center justify-between">
-                  <span className="text-neutral-500">Security Role:</span>
-                  <strong className="text-neutral-900 uppercase font-mono">{currentRole}</strong>
+                  <span className="text-neutral-500">Assigned Role:</span>
+                  <strong className="text-neutral-900 uppercase font-mono">{currentRoleStyle.label}</strong>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-neutral-500">Tenant Isolation:</span>
-                  <span className="font-mono text-[10px] text-emerald-700 font-semibold">Active & Enforced</span>
+                  <span className="font-mono text-[10px] text-emerald-700 font-semibold">Firestore Rules Active</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-neutral-500">Session Status:</span>
-                  <span className="text-emerald-700 font-medium flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                    <span>Valid (8h token)</span>
-                  </span>
+                  <span className="text-neutral-500">Email Verification:</span>
+                  <span className="text-emerald-700 font-medium">Verified</span>
                 </div>
               </div>
 
@@ -224,7 +209,7 @@ export const Header: React.FC<HeaderProps> = ({
                       onOpenAuditLedger();
                       setShowUserMenu(false);
                     }}
-                    className="w-full text-left px-3 py-2 text-neutral-700 hover:bg-neutral-50 rounded-lg transition-colors flex items-center gap-2"
+                    className="w-full text-left px-3 py-2 text-neutral-700 hover:bg-neutral-50 rounded-lg transition-colors flex items-center gap-2 cursor-pointer"
                   >
                     <ShieldCheck className="w-3.5 h-3.5 text-teal-800" />
                     <span>View Security Audit Ledger</span>
@@ -238,24 +223,12 @@ export const Header: React.FC<HeaderProps> = ({
                       onNavigate('settings');
                       setShowUserMenu(false);
                     }}
-                    className="w-full text-left px-3 py-2 text-neutral-700 hover:bg-neutral-50 rounded-lg transition-colors flex items-center gap-2"
+                    className="w-full text-left px-3 py-2 text-neutral-700 hover:bg-neutral-50 rounded-lg transition-colors flex items-center gap-2 cursor-pointer"
                   >
                     <Building2 className="w-3.5 h-3.5 text-neutral-500" />
-                    <span>Agency Legal & Tax Settings</span>
+                    <span>Agency Profile & Settings</span>
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenAuthModal();
-                    setShowUserMenu(false);
-                  }}
-                  className="w-full text-left px-3 py-2 text-teal-800 hover:bg-teal-50 rounded-lg transition-colors flex items-center gap-2 font-medium"
-                >
-                  <Key className="w-3.5 h-3.5" />
-                  <span>Switch Role / Test Login</span>
-                </button>
 
                 <button
                   type="button"
@@ -263,7 +236,7 @@ export const Header: React.FC<HeaderProps> = ({
                     onLogout();
                     setShowUserMenu(false);
                   }}
-                  className="w-full text-left px-3 py-2 text-rose-700 hover:bg-rose-50 rounded-lg transition-colors flex items-center gap-2 font-semibold"
+                  className="w-full text-left px-3 py-2 text-rose-700 hover:bg-rose-50 rounded-lg transition-colors flex items-center gap-2 font-semibold cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>Sign Out</span>

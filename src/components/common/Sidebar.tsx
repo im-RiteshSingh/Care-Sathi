@@ -109,8 +109,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div className="text-sm font-bold text-neutral-900 leading-none tracking-tight">
                   CareSaathi
                 </div>
-                <div className="text-[11px] text-teal-800 font-medium mt-1 leading-none truncate">
-                  Aarogya HomeCare
+                <div className="text-[11px] text-teal-800 font-medium mt-1 leading-none truncate max-w-[140px]">
+                  {agencySettings?.agencyName || 'CareSaathi Agency'}
                 </div>
               </div>
             </div>
@@ -183,15 +183,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="space-y-2 text-xs">
             <div className="flex items-center justify-between text-[11px] text-neutral-500">
               <span className="font-medium text-neutral-700">Dispatch Desk</span>
-              <span className="font-mono tabular-nums text-teal-800">BLR Central</span>
+              <span className="font-mono tabular-nums text-teal-800 truncate max-w-[100px]">
+                {agencySettings?.city || 'Operations'}
+              </span>
             </div>
             <div className="p-2.5 rounded-md bg-white border border-neutral-200/80 text-[11px] text-neutral-600 space-y-1">
               <div className="flex items-center gap-1.5 text-neutral-800 font-medium">
                 <PhoneCall className="w-3 h-3 text-teal-700 shrink-0" />
-                <span>24/7 Hotline: {agencySettings?.emergencyHotline || '+91 80 4122 8900'}</span>
+                <span className="truncate">
+                  Hotline: {agencySettings?.emergencyHotline || 'Not configured'}
+                </span>
               </div>
               <div className="text-[10px] text-neutral-500 truncate">
-                {agencySettings?.agencyName || 'Aarogya HomeCare Operations'}
+                {agencySettings?.agencyName || 'CareSaathi Operations'}
               </div>
             </div>
           </div>

@@ -1,15 +1,44 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  Appointment, 
-  Patient, 
-  StaffMember, 
-  ServiceItem, 
-  AgencySettings, 
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import {
+  ActivityLogEntry,
+  AgencyMembership,
+  AgencySettings,
+  Appointment,
+  AppointmentStatus,
+  EmployeeInvitation,
+  Patient,
+  ServiceItem,
+  StaffMember,
+  StaffType,
   UserRole,
   UserSession,
-  AppointmentStatus 
 } from './types';
-import { storageService, DATA_CHANGE_EVENT } from './services/storageService';
+import { auth } from './lib/firebase';
+import {
+  acceptInvitation,
+  addAppointmentNoteFirestore,
+  assignCaregiverServer,
+  completeOwnerOnboarding,
+  createAppointmentServer,
+  createEmployeeInvitation,
+  fetchMembership,
+  getPendingOwnerSetup,
+  logoutFirebase,
+  refreshVerifiedUser,
+  rescheduleAppointmentServer,
+  revokeEmployeeInvitation,
+  saveAgencySettingsFirestore,
+  savePatientFirestore,
+  saveServiceFirestore,
+  saveStaffFirestore,
+  subscribeAgencyWorkspace,
+  toggleStaffLeaveServer,
+  updateAppointmentStatusFirestore,
+  updateMemberStatus,
+} from './services/firestoreService';
+import { setActiveActorDescription } from './services/storageService';
+import { getDisplayTodayLabel, getTodayDateStr } from './services/validation';
 import { Header } from './components/common/Header';
 import { Sidebar } from './components/common/Sidebar';
 import { DashboardView } from './components/dashboard/DashboardView';
@@ -25,250 +54,432 @@ import { CaregiverPortalView } from './components/caregiver/CaregiverPortalView'
 import { ReportsView } from './components/reports/ReportsView';
 import { SettingsView } from './components/settings/SettingsView';
 import { InvoiceModal } from './components/invoices/InvoiceModal';
-import { AuthModal } from './components/auth/AuthModal';
+import { AuthScreen, AuthGateMode } from './components/auth/AuthModal';
 import { AuditLedgerModal } from './components/audit/AuditLedgerModal';
-import { Menu, AlertCircle, ShieldAlert } from 'lucide-react';
+import { Menu, ShieldAlert, Loader2 } from 'lucide-react';
+
+const EMPTY_SETTINGS: AgencySettings = {
+  id: 'default',
+  agencyName: 'CareSaathi Homecare',
+  tagline: 'Care, organised. People, connected.',
+  registrationNumber: '',
+  gstin: '',
+  contactEmail: '',
+  contactPhone: '',
+  emergencyHotline: '',
+  headquarters: '',
+  city: '',
+  currency: 'INR (₹)',
+  autoConfirmOnline: false,
+  smsNotifications: false,
+  whatsappAlerts: false,
+};
 
 export default function App() {
-  const [currentSession, setCurrentSession] = useState<UserSession | null>(() => {
-    try {
-      return storageService.getCurrentSession();
-    } catch {
-      return null;
-    }
+  // Authentication & Multi-tenant membership state
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [membership, setMembership] = useState<AgencyMembership | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [inviteId, setInviteId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const val = params.get('invite');
+    return val ? val.trim() : null;
   });
 
-  const [currentRole, setCurrentRole] = useState<UserRole>(() => currentSession?.role || 'OWNER');
-  const [activeTab, setActiveTab] = useState<string>(() => (currentSession?.role === 'STAFF' ? 'caregiver-portal' : 'dashboard'));
+  // Workspace Navigation & UI State
+  const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [permissionError, setPermissionError] = useState<string | null>(null);
+  const [workspaceLoading, setWorkspaceLoading] = useState<boolean>(false);
 
-  // App data state (Agency isolated & role filtered)
+  // Real-time Tenant-Scoped Firestore Collections
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [patients, setPatients] = useState<Patient[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [services, setServices] = useState<ServiceItem[]>([]);
-  const [settings, setSettings] = useState<AgencySettings>(() => storageService.getSettings());
-  const [currentStaffId, setCurrentStaffId] = useState<string>('stf-1');
+  const [settings, setSettings] = useState<AgencySettings>(EMPTY_SETTINGS);
+  const [eventsByAppointment, setEventsByAppointment] = useState<Record<string, ActivityLogEntry[]>>({});
+  const [memberships, setMemberships] = useState<AgencyMembership[]>([]);
+  const [invitations, setInvitations] = useState<EmployeeInvitation[]>([]);
+  const [auditLogs, setAuditLogs] = useState<ActivityLogEntry[]>([]);
 
-  // Modals state
-  const [selectedAppointment, setSelectedAppointment] = useState<Appointment | null>(null);
+  // Modals State
+  const [selectedAppointmentId, setSelectedAppointmentId] = useState<string | null>(null);
   const [invoiceAppointment, setInvoiceAppointment] = useState<Appointment | null>(null);
   const [isCreateAppointmentOpen, setIsCreateAppointmentOpen] = useState<boolean>(false);
   const [preselectedDate, setPreselectedDate] = useState<string | undefined>(undefined);
   const [preselectedPatientId, setPreselectedPatientId] = useState<string | undefined>(undefined);
   const [isAddPatientOpen, setIsAddPatientOpen] = useState<boolean>(false);
   const [isAddStaffOpen, setIsAddStaffOpen] = useState<boolean>(false);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [isAuditLedgerOpen, setIsAuditLedgerOpen] = useState<boolean>(false);
 
-  // Reload data from storage with tenant and role isolation
-  const reloadData = useCallback(() => {
-    try {
-      const session = storageService.getCurrentSession();
-      setCurrentSession(session);
-      setCurrentRole(session.role);
-      setCurrentStaffId(session.staffId || 'stf-1');
-
-      setAppointments(storageService.getAppointments(session));
-      setPatients(storageService.getPatients());
-      setStaff(storageService.getStaff());
-      setServices(storageService.getServices());
-      setSettings(storageService.getSettings());
-
-      // RBAC Route Guard: ensure current tab is permitted for active role
-      if (session.role === 'STAFF' && activeTab !== 'caregiver-portal') {
-        setActiveTab('caregiver-portal');
-      } else if (session.role === 'ADMIN' && (activeTab === 'reports' || activeTab === 'settings')) {
-        setActiveTab('dashboard');
+  const resolveMembershipForUser = useCallback(
+    async (user: User | null) => {
+      if (!user) {
+        setMembership(null);
+        setAuthLoading(false);
+        return;
       }
-    } catch (err) {
-      if ((err as Error).message === 'SESSION_EXPIRED') {
-        setCurrentSession(null);
-        setIsAuthModalOpen(true);
-      }
-    }
-  }, [activeTab]);
 
+      if (!user.emailVerified) {
+        setMembership(null);
+        setAuthLoading(false);
+        return;
+      }
+
+      try {
+        let member = await fetchMembership(user.uid);
+        if (!member) {
+          if (inviteId) {
+            try {
+              member = await acceptInvitation(inviteId);
+              if (typeof window !== 'undefined') {
+                window.history.replaceState({}, '', window.location.pathname);
+              }
+              setInviteId(null);
+            } catch {
+              // Let AuthScreen render the explicit accept_invite prompt/error
+            }
+          } else {
+            const pendingSetup = getPendingOwnerSetup();
+            if (pendingSetup) {
+              try {
+                member = await completeOwnerOnboarding(pendingSetup);
+              } catch {
+                // Let AuthScreen show the onboarding form with manual retry
+              }
+            }
+          }
+        }
+        setMembership(member);
+      } catch (err) {
+        setPermissionError(err instanceof Error ? err.message : 'Failed to load agency membership.');
+        setMembership(null);
+      } finally {
+        setAuthLoading(false);
+      }
+    },
+    [inviteId]
+  );
+
+  // Firebase Auth listener
   useEffect(() => {
-    reloadData();
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      setAuthLoading(true);
+      await resolveMembershipForUser(user);
+    });
+    return () => unsub();
+  }, [resolveMembershipForUser]);
 
-    const handleDataChange = () => {
-      reloadData();
-    };
+  const handleRefreshAuth = useCallback(async () => {
+    setAuthLoading(true);
+    try {
+      const updated = await refreshVerifiedUser();
+      setFirebaseUser(updated ? ({ ...updated } as User) : null);
+      await resolveMembershipForUser(updated);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, [resolveMembershipForUser]);
 
-    window.addEventListener(DATA_CHANGE_EVENT, handleDataChange);
+  const handleOnboardingComplete = useCallback((newMembership: AgencyMembership) => {
+    setMembership(newMembership);
+    setInviteId(null);
+    if (typeof window !== 'undefined' && window.location.search.includes('invite=')) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+    setActiveTab(newMembership.role === 'STAFF' ? 'caregiver-portal' : 'dashboard');
+  }, []);
+
+  // Determine authentication / access gate state
+  const authGateMode: AuthGateMode | null = useMemo(() => {
+    if (!firebaseUser) return 'unauthenticated';
+    if (!firebaseUser.emailVerified) return 'verify_email';
+    if (!membership) {
+      return inviteId ? 'accept_invite' : 'complete_owner_onboarding';
+    }
+    if (membership.status !== 'Active') return 'deactivated';
+    return null;
+  }, [firebaseUser, membership, inviteId]);
+
+  // Subscribe to real-time agency-scoped Firestore collections when active
+  useEffect(() => {
+    if (authGateMode !== null || !membership) {
+      setAppointments([]);
+      setPatients([]);
+      setStaff([]);
+      setServices([]);
+      setSettings(EMPTY_SETTINGS);
+      setEventsByAppointment({});
+      setMemberships([]);
+      setInvitations([]);
+      setAuditLogs([]);
+      return;
+    }
+
+    setWorkspaceLoading(true);
+    setActiveActorDescription(`${membership.name} (${membership.role})`);
+
+    // Force compliant initial tab for authenticated role
+    if (membership.role === 'STAFF') {
+      setActiveTab('caregiver-portal');
+    } else if (membership.role === 'ADMIN' && (activeTab === 'reports' || activeTab === 'settings')) {
+      setActiveTab('dashboard');
+    } else if (activeTab === 'caregiver-portal') {
+      // Allow Owner/Admin only if explicitly navigated; default stays dashboard
+    }
+
+    const unsubscribe = subscribeAgencyWorkspace(membership, {
+      onSettings: (s) => {
+        setSettings(s);
+        setWorkspaceLoading(false);
+      },
+      onPatients: (p) => setPatients(p),
+      onStaff: (st) => setStaff(st),
+      onServices: (sr) => setServices(sr),
+      onAppointments: (apts) => {
+        setAppointments(apts);
+        setWorkspaceLoading(false);
+      },
+      onAppointmentEvents: (evts) => setEventsByAppointment(evts),
+      onMemberships: (mems) => setMemberships(mems),
+      onInvitations: (invs) => setInvitations(invs),
+      onAuditLogs: (logs) => setAuditLogs(logs),
+      onError: (msg) => {
+        setPermissionError(msg);
+        setWorkspaceLoading(false);
+      },
+    });
+
     return () => {
-      window.removeEventListener(DATA_CHANGE_EVENT, handleDataChange);
+      unsubscribe();
     };
-  }, [reloadData]);
+  }, [authGateMode, membership]);
 
-  // Handle Authentication Success
-  const handleAuthSuccess = (session: UserSession) => {
-    setCurrentSession(session);
-    setCurrentRole(session.role);
-    setCurrentStaffId(session.staffId || 'stf-1');
-    setActiveTab(session.role === 'STAFF' ? 'caregiver-portal' : 'dashboard');
-    setPermissionError(null);
-    reloadData();
+  // Show loading gate during initial auth verification
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-neutral-50 flex flex-col items-center justify-center p-4">
+        <div className="p-6 bg-white border border-neutral-200 rounded-2xl shadow-sm flex flex-col items-center gap-3 max-w-sm w-full text-center">
+          <Loader2 className="w-7 h-7 text-teal-800 animate-spin" />
+          <div className="text-sm font-bold text-neutral-900">Verifying CareSaathi Session</div>
+          <p className="text-xs text-neutral-500">
+            Checking Firebase Authentication & agency membership isolation...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Render production AuthScreen whenever user is unauthenticated / unverified / deactivated
+  if (authGateMode !== null) {
+    return (
+      <AuthScreen
+        mode={authGateMode}
+        firebaseUser={firebaseUser}
+        membership={membership}
+        inviteId={inviteId}
+        onOnboardingComplete={handleOnboardingComplete}
+        onRefreshAuth={handleRefreshAuth}
+      />
+    );
+  }
+
+  const activeMember = membership!;
+  const currentRole: UserRole = activeMember.role;
+  const currentSession: UserSession = {
+    token: 'firebase-id-token',
+    userId: activeMember.userId,
+    agencyId: activeMember.agencyId,
+    agencyName: activeMember.agencyName,
+    email: activeMember.email,
+    name: activeMember.name,
+    role: activeMember.role,
+    staffId: activeMember.staffId,
+    emailVerified: firebaseUser?.emailVerified ?? true,
+    status: activeMember.status,
+    expiresAt: Date.now() + 8 * 60 * 60 * 1000,
+    createdAt: Date.now(),
   };
+  const currentStaffId = activeMember.staffId || '';
 
-  // Handle Logout
-  const handleLogout = () => {
-    storageService.logout();
-    setCurrentSession(null);
-    setIsAuthModalOpen(true);
-  };
+  const selectedAppointment = selectedAppointmentId
+    ? appointments.find((a) => a.id === selectedAppointmentId) || null
+    : null;
 
-  // Safe navigation with permission checks
+  const unassignedCount = appointments.filter((a) => !a.caregiverId && a.status !== 'Cancelled').length;
+
+  // Navigation guard
   const handleNavigate = (tab: string) => {
     setPermissionError(null);
     if (currentRole === 'STAFF' && tab !== 'caregiver-portal') {
-      setPermissionError("Access Restricted: Field staff are permitted only to access 'My Visits'.");
+      setPermissionError("Access Restricted: Caregivers are permitted only to access 'My Visits'.");
       return;
     }
     if (currentRole === 'ADMIN' && (tab === 'reports' || tab === 'settings')) {
-      setPermissionError("Access Restricted: Financial reports and agency legal settings are restricted to Agency Owner.");
+      setPermissionError(
+        'Access Restricted: Agency Reports and Organization Settings are restricted to the Agency Owner.'
+      );
       return;
     }
     setActiveTab(tab);
     setMobileMenuOpen(false);
   };
 
-  // Unassigned count for badges
-  const unassignedCount = appointments.filter((a) => !a.caregiverId && a.status !== 'Cancelled').length;
-
-  // Appointment Actions
-  const handleCreateAppointment = (
-    baseData: Omit<Appointment, 'id' | 'createdAt' | 'updatedAt' | 'endTime'> & { endTime?: string }
-  ) => {
-    try {
-      storageService.createAppointment(baseData);
-      setIsCreateAppointmentOpen(false);
-    } catch (e) {
-      setPermissionError((e as Error).message);
-    }
+  const handleLogout = async () => {
+    await logoutFirebase(activeMember);
+    setMembership(null);
+    setSelectedAppointmentId(null);
+    setInvoiceAppointment(null);
   };
 
-  const handleUpdateStatus = (
+  // Server-Validated Scheduling Actions
+  const handleCreateAppointment = async (
+    baseData: Omit<Appointment, 'id' | 'createdAt' | 'updatedAt' | 'endTime'> & { endTime?: string }
+  ) => {
+    setPermissionError(null);
+    await createAppointmentServer({
+      ...baseData,
+      agencyId: activeMember.agencyId,
+    });
+    setIsCreateAppointmentOpen(false);
+  };
+
+  const handleAssignCaregiver = async (appointmentId: string, caregiver: StaffMember | null) => {
+    setPermissionError(null);
+    await assignCaregiverServer(appointmentId, caregiver ? caregiver.id : null);
+  };
+
+  const handleRescheduleAppointment = async (
+    appointmentId: string,
+    date: string,
+    startTime: string,
+    durationMinutes: number
+  ) => {
+    setPermissionError(null);
+    await rescheduleAppointmentServer(appointmentId, date, startTime, durationMinutes);
+  };
+
+  const handleCancelAppointment = async (apt: Appointment, reason: string) => {
+    setPermissionError(null);
+    await updateAppointmentStatusFirestore(
+      apt,
+      'Cancelled',
+      {
+        cancelledAt: new Date().toISOString(),
+        notes: reason.trim()
+          ? `${apt.notes ? `${apt.notes} ` : ''}[CANCELLED]: ${reason.trim()}`
+          : apt.notes,
+      },
+      activeMember
+    );
+  };
+
+  const handleUpdateStatus = async (
     id: string,
     status: AppointmentStatus,
     additional?: Partial<Appointment>
   ) => {
-    try {
-      storageService.updateAppointmentStatus(id, status, additional);
-      if (selectedAppointment && selectedAppointment.id === id) {
-        setSelectedAppointment({
-          ...selectedAppointment,
-          status,
-          ...additional,
-        });
-      }
-    } catch (e) {
-      setPermissionError((e as Error).message);
+    setPermissionError(null);
+    const targetApt = appointments.find((a) => a.id === id);
+    if (!targetApt) {
+      throw new Error('Appointment record not found in active workspace.');
     }
+    await updateAppointmentStatusFirestore(targetApt, status, additional, activeMember);
   };
 
-  const handleAssignCaregiver = (appointmentId: string, caregiver: StaffMember | null) => {
-    try {
-      storageService.assignCaregiver(appointmentId, caregiver);
-      if (selectedAppointment && selectedAppointment.id === appointmentId) {
-        setSelectedAppointment({
-          ...selectedAppointment,
-          caregiverId: caregiver ? caregiver.id : undefined,
-          caregiverName: caregiver ? caregiver.name : undefined,
-          caregiverPhone: caregiver ? caregiver.phone : undefined,
-          status: caregiver && selectedAppointment.status === 'Scheduled' ? 'Confirmed' : selectedAppointment.status,
-        });
-      }
-    } catch (e) {
-      setPermissionError((e as Error).message);
-    }
+  const handleAddNote = async (apt: Appointment, noteText: string) => {
+    setPermissionError(null);
+    await addAppointmentNoteFirestore(apt, noteText, activeMember);
   };
 
-  // Patient Actions
-  const handleSavePatient = (
+  // Patient, Staff, Service & Agency Settings CRUD
+  const handleSavePatient = async (
     patientData: Omit<Patient, 'id' | 'registeredDate'> & { id?: string }
   ) => {
-    try {
-      if (patientData.id) {
-        const existing = patients.find((p) => p.id === patientData.id);
-        if (existing) {
-          storageService.updatePatient({ ...existing, ...patientData } as Patient);
-        }
-      } else {
-        storageService.createPatient(patientData);
-      }
-      setIsAddPatientOpen(false);
-    } catch (e) {
-      setPermissionError((e as Error).message);
-    }
+    setPermissionError(null);
+    await savePatientFirestore(patientData, activeMember);
+    setIsAddPatientOpen(false);
   };
 
-  // Staff Actions
-  const handleSaveStaff = (
-    staffData: Omit<StaffMember, 'id' | 'joinedDate' | 'assignedAppointmentsCount' | 'leaveDates'> & { id?: string }
+  const handleSaveStaff = async (
+    staffData: Omit<StaffMember, 'id' | 'joinedDate' | 'assignedAppointmentsCount' | 'leaveDates'> & {
+      id?: string;
+    }
   ) => {
+    setPermissionError(null);
+    await saveStaffFirestore(staffData, activeMember);
+    setIsAddStaffOpen(false);
+  };
+
+  const handleToggleStaffLeave = async (staffId: string, date: string) => {
+    setPermissionError(null);
     try {
-      if (staffData.id) {
-        const existing = staff.find((s) => s.id === staffData.id);
-        if (existing) {
-          storageService.updateStaff({ ...existing, ...staffData } as StaffMember);
-        }
-      } else {
-        storageService.createStaff(staffData);
-      }
-      setIsAddStaffOpen(false);
+      await toggleStaffLeaveServer(staffId, date);
     } catch (e) {
-      setPermissionError((e as Error).message);
+      setPermissionError(e instanceof Error ? e.message : 'Unable to update staff leave.');
     }
   };
 
-  const handleToggleStaffLeave = (staffId: string, date: string) => {
+  const handleSaveService = async (serviceData: Omit<ServiceItem, 'id'> & { id?: string }) => {
+    setPermissionError(null);
     try {
-      storageService.toggleStaffLeave(staffId, date);
+      await saveServiceFirestore(serviceData, activeMember);
     } catch (e) {
-      setPermissionError((e as Error).message);
+      setPermissionError(e instanceof Error ? e.message : 'Unable to save service tariff.');
     }
   };
 
-  // Service Actions
-  const handleSaveService = (serviceData: Omit<ServiceItem, 'id'> & { id?: string }) => {
+  const handleSaveSettings = async (newSettings: AgencySettings) => {
+    setPermissionError(null);
+    await saveAgencySettingsFirestore(newSettings, activeMember);
+  };
+
+  const handleCreateInvitation = async (params: {
+    email: string;
+    name: string;
+    role: 'ADMIN' | 'STAFF';
+    staffType?: StaffType;
+    phone?: string;
+    shift?: string;
+  }) => {
+    setPermissionError(null);
+    return createEmployeeInvitation(
+      {
+        ...params,
+        city: settings.city || 'Bengaluru',
+      },
+      activeMember
+    );
+  };
+
+  const handleRevokeInvitation = async (inv: EmployeeInvitation) => {
+    setPermissionError(null);
     try {
-      if (serviceData.id) {
-        const existing = services.find((s) => s.id === serviceData.id);
-        if (existing) {
-          storageService.updateService({ ...existing, ...serviceData } as ServiceItem);
-        }
-      } else {
-        storageService.createService(serviceData);
-      }
+      await revokeEmployeeInvitation(inv, activeMember);
     } catch (e) {
-      setPermissionError((e as Error).message);
+      setPermissionError(e instanceof Error ? e.message : 'Unable to revoke invitation.');
     }
   };
 
-  // Settings Actions
-  const handleSaveSettings = (newSettings: AgencySettings) => {
+  const handleUpdateMemberStatus = async (
+    target: AgencyMembership,
+    nextStatus: 'Active' | 'Inactive'
+  ) => {
+    setPermissionError(null);
     try {
-      storageService.saveSettings(newSettings);
+      await updateMemberStatus(target, nextStatus, activeMember);
     } catch (e) {
-      setPermissionError((e as Error).message);
-    }
-  };
-
-  const handleResetData = () => {
-    try {
-      storageService.resetToDefault();
-    } catch (e) {
-      setPermissionError((e as Error).message);
+      setPermissionError(e instanceof Error ? e.message : 'Unable to update account status.');
     }
   };
 
   const handleOpenScheduleForPatient = (patientId: string) => {
     setPreselectedPatientId(patientId);
-    setPreselectedDate('2026-11-11');
+    setPreselectedDate(getTodayDateStr());
     setIsCreateAppointmentOpen(true);
   };
 
@@ -282,7 +493,6 @@ export default function App() {
         activeTab={activeTab}
         onNavigate={handleNavigate}
         unassignedCount={unassignedCount}
-        onOpenAuthModal={() => setIsAuthModalOpen(true)}
         onLogout={handleLogout}
         onOpenAuditLedger={() => setIsAuditLedgerOpen(true)}
       />
@@ -321,7 +531,7 @@ export default function App() {
 
         {/* Main Content Viewport */}
         <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8 max-w-7xl mx-auto w-full">
-          {/* Permission Warning Banner if unauthorized action was attempted */}
+          {/* Permission / API Warning Banner */}
           {permissionError && (
             <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -348,101 +558,115 @@ export default function App() {
               <Menu className="w-4 h-4 text-teal-800" />
               <span>Menu · {activeTab}</span>
             </button>
-            <span className="text-xs font-mono text-neutral-500 tabular-nums">Nov 11, 2026</span>
+            <span className="text-xs font-mono text-neutral-500 tabular-nums">{getDisplayTodayLabel()}</span>
           </div>
 
-          {/* VIEW SWITCHER ROUTING WITH RBAC GUARDS */}
-          {activeTab === 'dashboard' && currentRole !== 'STAFF' && (
-            <DashboardView
-              appointments={appointments}
-              patients={patients}
-              staff={staff}
-              services={services}
-              onOpenCreateAppointment={() => {
-                setPreselectedPatientId(undefined);
-                setPreselectedDate('2026-11-11');
-                setIsCreateAppointmentOpen(true);
-              }}
-              onOpenAddPatient={() => setIsAddPatientOpen(true)}
-              onOpenAddStaff={() => setIsAddStaffOpen(true)}
-              onSelectAppointment={(apt) => setSelectedAppointment(apt)}
-              onNavigate={handleNavigate}
-            />
-          )}
+          {workspaceLoading ? (
+            <div className="p-12 bg-white border border-neutral-200 rounded-xl flex items-center justify-center gap-3 text-xs text-neutral-600">
+              <Loader2 className="w-5 h-5 text-teal-800 animate-spin" />
+              <span>Loading encrypted agency workspace from Cloud Firestore...</span>
+            </div>
+          ) : (
+            <>
+              {/* VIEW SWITCHER ROUTING WITH RBAC GUARDS */}
+              {activeTab === 'dashboard' && currentRole !== 'STAFF' && (
+                <DashboardView
+                  appointments={appointments}
+                  patients={patients}
+                  staff={staff}
+                  services={services}
+                  agencySettings={settings}
+                  onOpenCreateAppointment={() => {
+                    setPreselectedPatientId(undefined);
+                    setPreselectedDate(getTodayDateStr());
+                    setIsCreateAppointmentOpen(true);
+                  }}
+                  onOpenAddPatient={() => setIsAddPatientOpen(true)}
+                  onOpenAddStaff={() => setIsAddStaffOpen(true)}
+                  onSelectAppointment={(apt) => setSelectedAppointmentId(apt.id)}
+                  onNavigate={handleNavigate}
+                />
+              )}
 
-          {activeTab === 'appointments' && currentRole !== 'STAFF' && (
-            <AppointmentsView
-              appointments={appointments}
-              staffList={staff}
-              services={services}
-              onOpenCreateAppointment={() => {
-                setPreselectedPatientId(undefined);
-                setPreselectedDate('2026-11-11');
-                setIsCreateAppointmentOpen(true);
-              }}
-              onSelectAppointment={(apt) => setSelectedAppointment(apt)}
-              onQuickAssignCaregiver={(aptId, stf) => handleAssignCaregiver(aptId, stf)}
-              onOpenInvoice={(apt) => setInvoiceAppointment(apt)}
-            />
-          )}
+              {activeTab === 'appointments' && currentRole !== 'STAFF' && (
+                <AppointmentsView
+                  appointments={appointments}
+                  staffList={staff}
+                  services={services}
+                  onOpenCreateAppointment={() => {
+                    setPreselectedPatientId(undefined);
+                    setPreselectedDate(getTodayDateStr());
+                    setIsCreateAppointmentOpen(true);
+                  }}
+                  onSelectAppointment={(apt) => setSelectedAppointmentId(apt.id)}
+                  onQuickAssignCaregiver={(aptId, stf) => handleAssignCaregiver(aptId, stf)}
+                  onRescheduleAppointment={handleRescheduleAppointment}
+                  onCancelAppointment={handleCancelAppointment}
+                  onOpenInvoice={(apt) => setInvoiceAppointment(apt)}
+                />
+              )}
 
-          {activeTab === 'patients' && currentRole !== 'STAFF' && (
-            <PatientsView
-              patients={patients}
-              appointments={appointments}
-              services={services}
-              onSavePatient={handleSavePatient}
-              onScheduleAppointment={handleOpenScheduleForPatient}
-              onSelectAppointment={(apt) => setSelectedAppointment(apt)}
-              onOpenInvoice={(apt) => setInvoiceAppointment(apt)}
-            />
-          )}
+              {activeTab === 'patients' && currentRole !== 'STAFF' && (
+                <PatientsView
+                  patients={patients}
+                  appointments={appointments}
+                  services={services}
+                  onSavePatient={handleSavePatient}
+                  onScheduleAppointment={handleOpenScheduleForPatient}
+                  onSelectAppointment={(apt) => setSelectedAppointmentId(apt.id)}
+                  onOpenInvoice={(apt) => setInvoiceAppointment(apt)}
+                />
+              )}
 
-          {activeTab === 'staff' && currentRole !== 'STAFF' && (
-            <StaffView
-              staffList={staff}
-              appointments={appointments}
-              onSaveStaff={handleSaveStaff}
-              onToggleLeave={handleToggleStaffLeave}
-              onSelectAppointment={(apt) => setSelectedAppointment(apt)}
-            />
-          )}
+              {activeTab === 'staff' && currentRole !== 'STAFF' && (
+                <StaffView
+                  staffList={staff}
+                  appointments={appointments}
+                  currentRole={currentRole}
+                  memberships={memberships}
+                  invitations={invitations}
+                  onSaveStaff={handleSaveStaff}
+                  onToggleLeave={handleToggleStaffLeave}
+                  onSelectAppointment={(apt) => setSelectedAppointmentId(apt.id)}
+                  onCreateInvitation={handleCreateInvitation}
+                  onRevokeInvitation={handleRevokeInvitation}
+                  onUpdateMemberStatus={handleUpdateMemberStatus}
+                />
+              )}
 
-          {activeTab === 'services' && currentRole !== 'STAFF' && (
-            <ServicesView
-              services={services}
-              onSaveService={handleSaveService}
-              onOpenCreateAppointment={() => {
-                setPreselectedPatientId(undefined);
-                setIsCreateAppointmentOpen(true);
-              }}
-            />
-          )}
+              {activeTab === 'services' && currentRole !== 'STAFF' && (
+                <ServicesView
+                  services={services}
+                  onSaveService={handleSaveService}
+                  onOpenCreateAppointment={() => {
+                    setPreselectedPatientId(undefined);
+                    setIsCreateAppointmentOpen(true);
+                  }}
+                />
+              )}
 
-          {activeTab === 'caregiver-portal' && (
-            <CaregiverPortalView
-              appointments={appointments}
-              staffList={staff}
-              currentStaffId={currentStaffId}
-              onUpdateStatus={handleUpdateStatus}
-            />
-          )}
+              {activeTab === 'caregiver-portal' && (
+                <CaregiverPortalView
+                  appointments={appointments}
+                  staffList={staff}
+                  currentStaffId={currentStaffId}
+                  onUpdateStatus={handleUpdateStatus}
+                />
+              )}
 
-          {activeTab === 'reports' && currentRole === 'OWNER' && (
-            <ReportsView
-              appointments={appointments}
-              staff={staff}
-              services={services}
-              patients={patients}
-            />
-          )}
+              {activeTab === 'reports' && currentRole === 'OWNER' && (
+                <ReportsView
+                  appointments={appointments}
+                  staff={staff}
+                  services={services}
+                  patients={patients}
+                />
+              )}
 
-          {activeTab === 'settings' && currentRole === 'OWNER' && (
-            <SettingsView
-              settings={settings}
-              onSaveSettings={handleSaveSettings}
-              onResetData={handleResetData}
-            />
+              {activeTab === 'settings' && currentRole === 'OWNER' && (
+                <SettingsView settings={settings} onSaveSettings={handleSaveSettings} />
+              )}
+            </>
           )}
         </main>
       </div>
@@ -451,10 +675,13 @@ export default function App() {
       {selectedAppointment && (
         <AppointmentDetailModal
           appointment={selectedAppointment}
+          appointments={appointments}
+          events={eventsByAppointment[selectedAppointment.id] || []}
           staffList={staff}
-          onClose={() => setSelectedAppointment(null)}
+          onClose={() => setSelectedAppointmentId(null)}
           onUpdateStatus={handleUpdateStatus}
           onAssignCaregiver={handleAssignCaregiver}
+          onAddNote={handleAddNote}
           onOpenInvoice={(apt) => setInvoiceAppointment(apt)}
         />
       )}
@@ -474,6 +701,7 @@ export default function App() {
       {/* Create Appointment Modal */}
       {isCreateAppointmentOpen && (
         <CreateAppointmentModal
+          appointments={appointments}
           patients={patients}
           staffList={staff}
           services={services}
@@ -509,19 +737,16 @@ export default function App() {
         />
       )}
 
-      {/* Security & Authentication Modal */}
-      <AuthModal
-        currentSession={currentSession}
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-        onSuccess={handleAuthSuccess}
-      />
-
       {/* Security & Operational Audit Ledger Modal */}
-      <AuditLedgerModal
-        isOpen={isAuditLedgerOpen}
-        onClose={() => setIsAuditLedgerOpen(false)}
-      />
+      {currentRole !== 'STAFF' && (
+        <AuditLedgerModal
+          isOpen={isAuditLedgerOpen}
+          auditLogs={auditLogs}
+          agencyId={activeMember.agencyId}
+          agencyName={settings.agencyName || activeMember.agencyName}
+          onClose={() => setIsAuditLedgerOpen(false)}
+        />
+      )}
     </div>
   );
 }

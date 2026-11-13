@@ -1,39 +1,33 @@
 import React, { useState, useMemo } from 'react';
 import { ActivityLogEntry } from '../../types';
-import { storageService } from '../../services/storageService';
-import { 
-  ShieldCheck, 
-  X, 
-  Search, 
-  Filter, 
-  Download, 
-  Clock, 
-  User, 
-  FileText, 
-  CheckCircle2, 
-  AlertTriangle,
-  Calendar
+import {
+  ShieldCheck,
+  X,
+  Search,
+  Download,
+  User,
 } from 'lucide-react';
 
 interface AuditLedgerModalProps {
   isOpen: boolean;
+  auditLogs: ActivityLogEntry[];
+  agencyId: string;
+  agencyName: string;
   onClose: () => void;
 }
 
 export const AuditLedgerModal: React.FC<AuditLedgerModalProps> = ({
   isOpen,
+  auditLogs,
+  agencyId,
+  agencyName,
   onClose,
 }) => {
   const [filterType, setFilterType] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  if (!isOpen) return null;
-
-  const currentSession = storageService.getCurrentSession();
-  const allLogs = storageService.getAgencyAuditLogs(currentSession);
-
   const filteredLogs = useMemo(() => {
-    return allLogs.filter((log) => {
+    return auditLogs.filter((log) => {
       if (filterType !== 'ALL' && log.type !== filterType) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -44,7 +38,9 @@ export const AuditLedgerModal: React.FC<AuditLedgerModalProps> = ({
       }
       return true;
     });
-  }, [allLogs, filterType, searchQuery]);
+  }, [auditLogs, filterType, searchQuery]);
+
+  if (!isOpen) return null;
 
   const handleExportCSV = () => {
     const headers = ['Timestamp', 'Action Type', 'Action', 'Actor', 'Actor Role', 'Details'];
@@ -60,7 +56,7 @@ export const AuditLedgerModal: React.FC<AuditLedgerModalProps> = ({
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `caresaathi_audit_ledger_${currentSession.agencyId}_${Date.now()}.csv`);
+    link.setAttribute('download', `caresaathi_audit_ledger_${agencyId}_${Date.now()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -79,7 +75,7 @@ export const AuditLedgerModal: React.FC<AuditLedgerModalProps> = ({
               </h2>
             </div>
             <p className="text-xs text-teal-200">
-              Immutable audit trail of all dispatch events, appointments, status updates, and notes for {currentSession.agencyName}.
+              Immutable Cloud Firestore audit trail of dispatch events, appointments, invitations, and security actions for {agencyName}.
             </p>
           </div>
           <button
@@ -111,11 +107,12 @@ export const AuditLedgerModal: React.FC<AuditLedgerModalProps> = ({
               className="px-2.5 py-1.5 border border-neutral-300 rounded-lg bg-white text-xs text-neutral-700"
             >
               <option value="ALL">All Event Types</option>
-              <option value="CREATED">Booking Created</option>
+              <option value="CREATED">Booking / Record Created</option>
               <option value="STATUS_CHANGE">Status Changes</option>
               <option value="ASSIGNMENT">Staff Assignments</option>
               <option value="ISSUE_REPORTED">Field Issues</option>
               <option value="NOTE_ADDED">Operational Notes</option>
+              <option value="SECURITY">Security & Access</option>
             </select>
 
             <button
@@ -144,7 +141,7 @@ export const AuditLedgerModal: React.FC<AuditLedgerModalProps> = ({
                     <span className="font-semibold">{log.action}</span>
                   </div>
                   <span className="text-[10px] font-mono tabular-nums text-neutral-500 whitespace-nowrap bg-neutral-100 px-1.5 py-0.5 rounded">
-                    {new Date(log.timestamp).toLocaleString('en-US', {
+                    {new Date(log.timestamp).toLocaleString('en-IN', {
                       month: 'short',
                       day: 'numeric',
                       hour: '2-digit',

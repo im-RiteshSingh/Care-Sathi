@@ -1,17 +1,12 @@
 import React, { useState, useMemo } from 'react';
 import { Patient, Appointment, ServiceItem } from '../../types';
+import { getTodayDateStr } from '../../services/validation';
 import { 
-  Users, 
   Search, 
-  Plus, 
   Phone, 
   MapPin, 
-  Calendar, 
-  Clock, 
-  ChevronRight, 
   Edit2, 
   Eye, 
-  Stethoscope, 
   UserPlus
 } from 'lucide-react';
 import { PatientFormModal } from './PatientFormModal';
@@ -21,7 +16,7 @@ interface PatientsViewProps {
   patients: Patient[];
   appointments: Appointment[];
   services: ServiceItem[];
-  onSavePatient: (patientData: Omit<Patient, 'id' | 'registeredDate'> & { id?: string }) => void;
+  onSavePatient: (patientData: Omit<Patient, 'id' | 'registeredDate'> & { id?: string }) => Promise<void> | void;
   onScheduleAppointment: (patientId: string) => void;
   onSelectAppointment: (apt: Appointment) => void;
   onOpenInvoice?: (apt: Appointment) => void;
@@ -45,7 +40,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
 
   // Localities list for filter
   const localities = useMemo(() => {
-    return Array.from(new Set(patients.map((p) => p.locality))).sort();
+    return Array.from(new Set(patients.map((p) => p.locality).filter(Boolean))).sort();
   }, [patients]);
 
   // Filtered patients
@@ -71,9 +66,9 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
 
   // Helper: Get next upcoming appointment for a patient
   const getUpcomingAppointment = (patientId: string) => {
-    const TODAY_STR = '2026-11-11';
+    const todayStr = getTodayDateStr();
     return appointments
-      .filter((a) => a.patientId === patientId && a.date >= TODAY_STR && a.status !== 'Cancelled')
+      .filter((a) => a.patientId === patientId && a.date >= todayStr && a.status !== 'Cancelled')
       .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime))[0];
   };
 
@@ -83,10 +78,10 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-white border border-neutral-200 rounded-xl shadow-xs">
         <div>
           <h1 className="text-xl font-bold text-neutral-900 tracking-tight">
-            Patient Registry & Medical Profiles
+            Patient Registry & Operational Profiles
           </h1>
           <p className="text-xs text-neutral-500 mt-0.5">
-            Manage homecare client records, address locations, emergency contacts, and active care plans.
+            Manage homecare client contact records, service addresses, emergency contacts, and active care plans.
           </p>
         </div>
 
@@ -179,8 +174,8 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                           <Phone className="w-3 h-3 text-neutral-400" />
                           <span className="font-mono tabular-nums">{patient.phone}</span>
                         </div>
-                        <div className="text-[10px] text-neutral-400 mt-0.5">
-                          {patient.age} yrs · {patient.gender}
+                        <div className="text-[10px] text-neutral-400 mt-0.5 font-mono">
+                          Enrolled {patient.registeredDate}
                         </div>
                       </td>
 

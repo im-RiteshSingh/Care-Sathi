@@ -1,0 +1,306 @@
+{
+  "entities": {
+    "Agency": {
+      "title": "Agency",
+      "description": "Homecare agency organization profile and operational settings.",
+      "type": "object",
+      "properties": {
+        "agencyId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agencyName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "registrationNumber": { "type": "string", "maxLength": 80 },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "contactEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "contactPhone": { "type": "string", "maxLength": 30 },
+        "emergencyHotline": { "type": "string", "maxLength": 30 },
+        "headquarters": { "type": "string", "maxLength": 300 },
+        "city": { "type": "string", "maxLength": 120 },
+        "currency": { "type": "string", "maxLength": 20 },
+        "autoConfirmOnline": { "type": "boolean" },
+        "smsNotifications": { "type": "boolean" },
+        "whatsappAlerts": { "type": "boolean" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["Active", "Suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["agencyId", "agencyName", "ownerUid", "status", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user identity profile (never stores passwords).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "agencyId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agencyName": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN", "STAFF"] },
+        "staffId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "name", "agencyId", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Membership": {
+      "title": "Membership",
+      "description": "Authoritative agency membership and role binding keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agencyId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agencyName": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN", "STAFF"] },
+        "staffId": { "type": "string", "maxLength": 128 },
+        "invitationId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "agencyId", "email", "name", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Invitation": {
+      "title": "Invitation",
+      "description": "Secure agency-issued employee invitation for Admin or Caregiver onboarding.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agencyId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agencyName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["ADMIN", "STAFF"] },
+        "staffId": { "type": "string", "maxLength": 128 },
+        "staffType": { "type": "string", "enum": ["Nurse", "Caregiver", "Physiotherapist", "Patient attendant"] },
+        "phone": { "type": "string", "maxLength": 30 },
+        "shift": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["Pending", "Accepted", "Revoked"] },
+        "invitedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "invitedByName": { "type": "string", "maxLength": 120 },
+        "acceptedByUid": { "type": "string", "maxLength": 128 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "agencyId", "agencyName", "email", "name", "role", "status", "invitedByUid", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "Patient": {
+      "title": "Patient",
+      "description": "Operational patient intake record (non-clinical administrative MVP).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agencyId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 10, "maxLength": 25 },
+        "contactPerson": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "contactPersonPhone": { "type": "string", "maxLength": 25 },
+        "contactPersonRelation": { "type": "string", "maxLength": 60 },
+        "address": { "type": "string", "minLength": 5, "maxLength": 350 },
+        "locality": { "type": "string", "maxLength": 120 },
+        "city": { "type": "string", "maxLength": 80 },
+        "pincode": { "type": "string", "maxLength": 12 },
+        "landmark": { "type": "string", "maxLength": 160 },
+        "emergencyContactName": { "type": "string", "maxLength": 120 },
+        "emergencyContactRelation": { "type": "string", "maxLength": 60 },
+        "emergencyContactPhone": { "type": "string", "maxLength": 25 },
+        "servicesRequested": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Active", "On-hold", "Inactive"] },
+        "registeredDate": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "agencyId", "name", "phone", "contactPerson", "address", "status", "registeredDate", "createdAt", "updatedAt"]
+    },
+    "Staff": {
+      "title": "Staff",
+      "description": "Caregiver, nurse, physiotherapist, or attendant roster profile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agencyId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 10, "maxLength": 25 },
+        "type": { "type": "string", "enum": ["Nurse", "Caregiver", "Physiotherapist", "Patient attendant"] },
+        "skills": { "type": "array" },
+        "status": { "type": "string", "enum": ["Active", "On Leave", "Inactive"] },
+        "experienceYears": { "type": "number" },
+        "rating": { "type": "number" },
+        "shift": { "type": "string", "maxLength": 80 },
+        "joinedDate": { "type": "string", "maxLength": 30 },
+        "leaveDates": { "type": "array" },
+        "assignedAppointmentsCount": { "type": "number" },
+        "city": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "agencyId", "name", "email", "phone", "type", "status", "shift", "joinedDate", "createdAt", "updatedAt"]
+    },
+    "Service": {
+      "title": "Service",
+      "description": "Homecare service offering and billing rate configured per agency.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agencyId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "category": { "type": "string", "maxLength": 80 },
+        "durationMinutes": { "type": "number" },
+        "baseRateINR": { "type": "number" },
+        "billingType": { "type": "string", "enum": ["per_visit", "daily", "monthly"] },
+        "description": { "type": "string", "maxLength": 600 },
+        "requiredStaffType": { "type": "string", "enum": ["Nurse", "Caregiver", "Physiotherapist", "Patient attendant"] },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "agencyId", "name", "category", "durationMinutes", "baseRateINR", "billingType", "requiredStaffType", "isActive", "createdAt", "updatedAt"]
+    },
+    "Appointment": {
+      "title": "Appointment",
+      "description": "Scheduled homecare visit with lifecycle status and caregiver assignment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agencyId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "patientName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "patientPhone": { "type": "string", "maxLength": 25 },
+        "patientAddress": { "type": "string", "maxLength": 350 },
+        "serviceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "serviceName": { "type": "string", "maxLength": 140 },
+        "caregiverId": { "type": "string", "maxLength": 128 },
+        "caregiverName": { "type": "string", "maxLength": 120 },
+        "caregiverPhone": { "type": "string", "maxLength": 25 },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "startTime": { "type": "string", "pattern": "^\\d{2}:\\d{2}$", "maxLength": 5 },
+        "durationMinutes": { "type": "number" },
+        "endTime": { "type": "string", "pattern": "^\\d{2}:\\d{2}$", "maxLength": 5 },
+        "status": { "type": "string", "enum": ["Scheduled", "Confirmed", "In Progress", "Completed", "Cancelled", "No-show"] },
+        "isRecurring": { "type": "boolean" },
+        "parentRecurringId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "visitNotes": { "type": "string", "maxLength": 1000 },
+        "reportedIssue": { "type": "string", "maxLength": 500 },
+        "reportedIssueAt": { "type": "string", "maxLength": 40 },
+        "startedAt": { "type": "string", "maxLength": 40 },
+        "completedAt": { "type": "string", "maxLength": 40 },
+        "cancelledAt": { "type": "string", "maxLength": 40 },
+        "noShowAt": { "type": "string", "maxLength": 40 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "agencyId", "patientId", "patientName", "serviceId", "serviceName", "date", "startTime", "durationMinutes", "endTime", "status", "isRecurring", "createdAt", "updatedAt"]
+    },
+    "StaffLeave": {
+      "title": "StaffLeave",
+      "description": "Approved caregiver/staff leave dates used for server-side scheduling conflict detection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 180, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agencyId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "maxLength": 120 },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["Approved", "Cancelled"] },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "agencyId", "staffId", "date", "status", "createdAt", "updatedAt"]
+    },
+    "AppointmentEvent": {
+      "title": "AppointmentEvent",
+      "description": "Immutable timestamped appointment activity log event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agencyId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appointmentId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "caregiverId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["STATUS_CHANGE", "ASSIGNMENT", "CREATED", "ISSUE_REPORTED", "NOTE_ADDED"] },
+        "action": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["OWNER", "ADMIN", "STAFF"] },
+        "details": { "type": "string", "maxLength": 500 },
+        "previousValue": { "type": "string", "maxLength": 120 },
+        "newValue": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "agencyId", "appointmentId", "type", "action", "actorUid", "actorName", "actorRole", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable agency-level security and operational audit trail.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agencyId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["OWNER", "ADMIN", "STAFF"] },
+        "type": { "type": "string", "enum": ["STATUS_CHANGE", "ASSIGNMENT", "CREATED", "ISSUE_REPORTED", "NOTE_ADDED", "SECURITY"] },
+        "action": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "details": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "agencyId", "actorUid", "actorName", "actorRole", "type", "action", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/agencies/{agencyId}": {
+      "schema": { "$ref": "#/entities/Agency" },
+      "description": "Homecare agencies keyed by agencyId."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profile documents keyed by Firebase Auth UID."
+    },
+    "/memberships/{userId}": {
+      "schema": { "$ref": "#/entities/Membership" },
+      "description": "Authoritative user-to-agency role binding keyed by Firebase Auth UID."
+    },
+    "/invitations/{invitationId}": {
+      "schema": { "$ref": "#/entities/Invitation" },
+      "description": "Role-gated employee invitations issued by agency Owners or Admins."
+    },
+    "/patients/{patientId}": {
+      "schema": { "$ref": "#/entities/Patient" },
+      "description": "Agency-scoped operational patient records."
+    },
+    "/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/Staff" },
+      "description": "Agency-scoped caregiver and clinical staff roster records."
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/Service" },
+      "description": "Agency-scoped homecare service catalog."
+    },
+    "/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/Appointment" },
+      "description": "Agency-scoped homecare visit bookings."
+    },
+    "/staff_leaves/{leaveId}": {
+      "schema": { "$ref": "#/entities/StaffLeave" },
+      "description": "Staff leave calendar entries scoped by agencyId."
+    },
+    "/appointment_events/{eventId}": {
+      "schema": { "$ref": "#/entities/AppointmentEvent" },
+      "description": "Immutable appointment lifecycle and assignment history events."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable agency security and operational audit trail."
+    }
+  }
+}

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Appointment, StaffMember, AppointmentStatus } from '../../types';
+import { getTodayDateStr, getDisplayTodayLabel } from '../../services/validation';
 import { 
   Phone, 
   MapPin, 
@@ -28,7 +29,7 @@ interface CaregiverPortalViewProps {
   staffList: StaffMember[];
   currentStaffId: string;
   onChangeActiveStaff?: (staffId: string) => void;
-  onUpdateStatus: (id: string, status: AppointmentStatus, additional?: Partial<Appointment>) => void;
+  onUpdateStatus: (id: string, status: AppointmentStatus, additional?: Partial<Appointment>) => Promise<void> | void;
 }
 
 type TabType = 'today' | 'upcoming' | 'completed';
@@ -39,8 +40,10 @@ export const CaregiverPortalView: React.FC<CaregiverPortalViewProps> = ({
   currentStaffId,
   onUpdateStatus,
 }) => {
-  const TODAY_STR = '2026-11-11';
+  const TODAY_STR = getTodayDateStr();
   const [activeTab, setActiveTab] = useState<TabType>('today');
+  const [submitting, setSubmitting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Modal states for visit lifecycle
   const [completeModalApt, setCompleteModalApt] = useState<Appointment | null>(null);
@@ -58,9 +61,11 @@ export const CaregiverPortalView: React.FC<CaregiverPortalViewProps> = ({
   const currentStaff = staffList.find((s) => s.id === currentStaffId) || staffList[0];
 
   // Caregivers see ONLY appointments assigned to their authenticated account
-  const myAppointments = appointments
-    .filter((a) => a.caregiverId === currentStaff?.id)
-    .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime));
+  const myAppointments = currentStaff
+    ? appointments
+        .filter((a) => a.caregiverId === currentStaff.id)
+        .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime))
+    : [];
 
   // Partition visits for this caregiver
   const todayVisits = myAppointments.filter((a) => a.date === TODAY_STR);
@@ -90,11 +95,19 @@ export const CaregiverPortalView: React.FC<CaregiverPortalViewProps> = ({
   };
 
   // --- LIFECYCLE ACTION 1: START VISIT ---
-  const handleStartVisit = (apt: Appointment) => {
-    const nowIso = new Date().toISOString();
-    onUpdateStatus(apt.id, 'In Progress', {
-      startedAt: nowIso,
-    });
+  const handleStartVisit = async (apt: Appointment) => {
+    setActionError(null);
+    setSubmitting(true);
+    try {
+      const nowIso = new Date().toISOString();
+      await onUpdateStatus(apt.id, 'In Progress', {
+        startedAt: nowIso,
+      });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to start visit.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   // --- LIFECYCLE ACTION 2: COMPLETE VISIT ---
@@ -103,17 +116,25 @@ export const CaregiverPortalView: React.FC<CaregiverPortalViewProps> = ({
     setCompletionNote(apt.visitNotes || '');
   };
 
-  const handleSaveComplete = (e: React.FormEvent) => {
+  const handleSaveComplete = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!completeModalApt) return;
-    const nowIso = new Date().toISOString();
-    const finalNote = completionNote.trim() || 'Visit completed as scheduled according to service directives.';
-    onUpdateStatus(completeModalApt.id, 'Completed', {
-      completedAt: nowIso,
-      visitNotes: finalNote,
-    });
-    setCompleteModalApt(null);
-    setCompletionNote('');
+    setActionError(null);
+    setSubmitting(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const finalNote = completionNote.trim() || 'Visit completed as scheduled according to service directives.';
+      await onUpdateStatus(completeModalApt.id, 'Completed', {
+        completedAt: nowIso,
+        visitNotes: finalNote,
+      });
+      setCompleteModalApt(null);
+      setCompletionNote('');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to complete visit.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   // Quick suggestion chips for operational completion notes
@@ -135,17 +156,25 @@ export const CaregiverPortalView: React.FC<CaregiverPortalViewProps> = ({
     setIssueDetail(apt.reportedIssue || '');
   };
 
-  const handleSaveIssue = (e: React.FormEvent) => {
+  const handleSaveIssue = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!issueModalApt) return;
-    const nowIso = new Date().toISOString();
-    const formattedIssue = `[${issueCategory}]: ${issueDetail.trim() || 'Operational delay noted.'}`;
-    onUpdateStatus(issueModalApt.id, issueModalApt.status, {
-      reportedIssue: formattedIssue,
-      reportedIssueAt: nowIso,
-    });
-    setIssueModalApt(null);
-    setIssueDetail('');
+    setActionError(null);
+    setSubmitting(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const formattedIssue = `[${issueCategory}]: ${issueDetail.trim() || 'Operational delay noted.'}`;
+      await onUpdateStatus(issueModalApt.id, issueModalApt.status, {
+        reportedIssue: formattedIssue,
+        reportedIssueAt: nowIso,
+      });
+      setIssueModalApt(null);
+      setIssueDetail('');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to submit field issue.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   // --- LIFECYCLE ACTION 4: NO-SHOW OR UNABLE TO COMPLETE ---
@@ -155,26 +184,38 @@ export const CaregiverPortalView: React.FC<CaregiverPortalViewProps> = ({
     setNoShowReason('');
   };
 
-  const handleSaveNoShow = (e: React.FormEvent) => {
+  const handleSaveNoShow = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!noShowModalApt) return;
-    const nowIso = new Date().toISOString();
-    const reasonText = noShowReason.trim() || (noShowType === 'No-show' ? 'Patient was not present or reachable at residence.' : 'Visit could not be performed due to field obstacle.');
+    setActionError(null);
+    setSubmitting(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const reasonText =
+        noShowReason.trim() ||
+        (noShowType === 'No-show'
+          ? 'Patient was not present or reachable at residence.'
+          : 'Visit could not be performed due to field obstacle.');
 
-    if (noShowType === 'No-show') {
-      onUpdateStatus(noShowModalApt.id, 'No-show', {
-        noShowAt: nowIso,
-        notes: `${noShowModalApt.notes || ''} [NO-SHOW]: ${reasonText}`,
-      });
-    } else {
-      onUpdateStatus(noShowModalApt.id, 'Cancelled', {
-        cancelledAt: nowIso,
-        notes: `${noShowModalApt.notes || ''} [UNABLE TO COMPLETE]: ${reasonText}`,
-      });
+      if (noShowType === 'No-show') {
+        await onUpdateStatus(noShowModalApt.id, 'No-show', {
+          noShowAt: nowIso,
+          notes: `${noShowModalApt.notes || ''} [NO-SHOW]: ${reasonText}`.trim(),
+        });
+      } else {
+        await onUpdateStatus(noShowModalApt.id, 'Cancelled', {
+          cancelledAt: nowIso,
+          notes: `${noShowModalApt.notes || ''} [UNABLE TO COMPLETE]: ${reasonText}`.trim(),
+        });
+      }
+
+      setNoShowModalApt(null);
+      setNoShowReason('');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to update visit status.');
+    } finally {
+      setSubmitting(false);
     }
-
-    setNoShowModalApt(null);
-    setNoShowReason('');
   };
 
   // Status visual styles
@@ -198,11 +239,26 @@ export const CaregiverPortalView: React.FC<CaregiverPortalViewProps> = ({
 
   return (
     <div className="w-full max-w-xl mx-auto space-y-4 pb-12">
+      {actionError && (
+        <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-center justify-between">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError(null)} className="font-bold ml-2">
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Caregiver Authenticated Account Banner (Production Mode: No Simulated Dropdown) */}
       <div className="p-4 bg-teal-900 text-white rounded-2xl shadow-sm space-y-3">
         <div className="flex items-center gap-3">
           <div className="w-12 h-12 rounded-full bg-teal-800 border-2 border-teal-700 flex items-center justify-center font-bold text-base text-white shrink-0">
-            {currentStaff?.name.split(' ').map((n) => n[0]).slice(0, 2).join('')}
+            {currentStaff
+              ? currentStaff.name
+                  .split(' ')
+                  .map((n) => n[0])
+                  .slice(0, 2)
+                  .join('')
+              : 'CG'}
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-[11px] text-teal-300 font-semibold tracking-wide uppercase">
@@ -210,10 +266,10 @@ export const CaregiverPortalView: React.FC<CaregiverPortalViewProps> = ({
               <span>Authenticated Field Account</span>
             </div>
             <h1 className="text-base sm:text-lg font-bold text-white truncate">
-              {currentStaff?.name}
+              {currentStaff?.name || 'Caregiver Profile Pending'}
             </h1>
             <div className="text-xs text-teal-200 truncate">
-              {currentStaff?.type} · Shift: {currentStaff?.shift}
+              {currentStaff ? `${currentStaff.type} · Shift: ${currentStaff.shift}` : 'Contact Agency Coordinator to assign staff profile'}
             </div>
           </div>
         </div>
@@ -222,7 +278,7 @@ export const CaregiverPortalView: React.FC<CaregiverPortalViewProps> = ({
         <div className="pt-2.5 border-t border-teal-800 flex items-center justify-between text-xs text-teal-200">
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>Active Shift (Nov 11)</span>
+            <span>Active Shift ({getDisplayTodayLabel()})</span>
           </div>
           <div className="font-semibold text-white">
             {todayVisits.length} {todayVisits.length === 1 ? 'Visit' : 'Visits'} Assigned

@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { Patient, PatientStatus, ServiceItem } from '../../types';
-import { validateIndianPhone, validateIndianPincode } from '../../services/storageService';
-import { X, Plus, Trash2 } from 'lucide-react';
+import { validateIndianPhone, validateIndianPincode } from '../../services/validation';
+import { X } from 'lucide-react';
 
 interface PatientFormModalProps {
   initialPatient?: Patient | null;
   services: ServiceItem[];
   onClose: () => void;
-  onSave: (patientData: Omit<Patient, 'id' | 'registeredDate'> & { id?: string }) => void;
+  onSave: (patientData: Omit<Patient, 'id' | 'registeredDate'> & { id?: string }) => Promise<void> | void;
 }
 
 export const PatientFormModal: React.FC<PatientFormModalProps> = ({
@@ -17,23 +17,17 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
   onSave,
 }) => {
   const [name, setName] = useState(initialPatient?.name || '');
-  const [age, setAge] = useState(initialPatient?.age?.toString() || '70');
-  const [gender, setGender] = useState<'Male' | 'Female' | 'Other'>(initialPatient?.gender || 'Male');
   const [phone, setPhone] = useState(initialPatient?.phone || '+91 ');
   const [contactPerson, setContactPerson] = useState(initialPatient?.contactPerson || '');
   const [contactPersonRelation, setContactPersonRelation] = useState(initialPatient?.contactPersonRelation || 'Son');
   const [contactPersonPhone, setContactPersonPhone] = useState(initialPatient?.contactPersonPhone || '+91 ');
   const [address, setAddress] = useState(initialPatient?.address || '');
-  const [locality, setLocality] = useState(initialPatient?.locality || 'Koramangala');
+  const [locality, setLocality] = useState(initialPatient?.locality || '');
   const [city, setCity] = useState(initialPatient?.city || 'Bengaluru');
-  const [pincode, setPincode] = useState(initialPatient?.pincode || '560034');
+  const [pincode, setPincode] = useState(initialPatient?.pincode || '');
   const [landmark, setLandmark] = useState(initialPatient?.landmark || '');
-  const [medicalConditionsInput, setMedicalConditionsInput] = useState(
-    initialPatient?.medicalConditions?.join(', ') || 'Hypertension, Diabetes'
-  );
-  const [allergies, setAllergies] = useState(initialPatient?.allergies || 'None');
   const [selectedServices, setSelectedServices] = useState<string[]>(
-    initialPatient?.servicesRequested || [services[0]?.name || 'Home Nursing & Wound Care']
+    initialPatient?.servicesRequested || (services[0]?.name ? [services[0].name] : [])
   );
   const [status, setStatus] = useState<PatientStatus>(initialPatient?.status || 'Active');
   const [notes, setNotes] = useState(initialPatient?.notes || '');
@@ -41,6 +35,7 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
   const [emergencyRelation, setEmergencyRelation] = useState(initialPatient?.emergencyContact?.relation || '');
   const [emergencyPhone, setEmergencyPhone] = useState(initialPatient?.emergencyContact?.phone || '');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState(false);
 
   const toggleService = (srvName: string) => {
     if (selectedServices.includes(srvName)) {
@@ -50,13 +45,12 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs: Record<string, string> = {};
 
     if (!name.trim()) errs.name = 'Patient name is required.';
-    
-    // Strict Indian mobile phone validation
+
     const phoneCheck = validateIndianPhone(phone);
     if (!phoneCheck.valid) {
       errs.phone = phoneCheck.error || 'Enter a valid 10-digit Indian mobile number.';
@@ -72,48 +66,40 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
       }
     }
 
-    const ageNum = Number(age);
-    if (isNaN(ageNum) || ageNum < 1 || ageNum > 120) {
-      errs.age = 'Age must be between 1 and 120 years.';
-    }
-
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
       return;
     }
 
-    const conditions = medicalConditionsInput
-      .split(',')
-      .map((c) => c.trim())
-      .filter(Boolean);
-
-    onSave({
-      id: initialPatient?.id,
-      name,
-      age: Number(age) || 65,
-      gender,
-      phone,
-      contactPerson,
-      contactPersonRelation,
-      contactPersonPhone,
-      address,
-      locality,
-      city,
-      pincode,
-      landmark,
-      medicalConditions: conditions,
-      allergies,
-      servicesRequested: selectedServices,
-      status,
-      notes,
-      emergencyContact: {
-        name: emergencyName || contactPerson,
-        relation: emergencyRelation || contactPersonRelation,
-        phone: emergencyPhone || contactPersonPhone,
-      },
-    });
-
-    onClose();
+    setSubmitting(true);
+    try {
+      await onSave({
+        id: initialPatient?.id,
+        name: name.trim(),
+        phone: phoneCheck.formatted,
+        contactPerson: contactPerson.trim(),
+        contactPersonRelation: contactPersonRelation.trim() || 'Family',
+        contactPersonPhone: contactPersonPhone.trim(),
+        address: address.trim(),
+        locality: locality.trim(),
+        city: city.trim(),
+        pincode: pincode.trim(),
+        landmark: landmark.trim() || undefined,
+        servicesRequested: selectedServices,
+        status,
+        notes: notes.trim() || undefined,
+        emergencyContact: {
+          name: emergencyName.trim() || contactPerson.trim(),
+          relation: emergencyRelation.trim() || contactPersonRelation.trim() || 'Family',
+          phone: emergencyPhone.trim() || contactPersonPhone.trim() || phoneCheck.formatted,
+        },
+      });
+      onClose();
+    } catch (err) {
+      setErrors({ submit: err instanceof Error ? err.message : 'Failed to save patient record.' });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -123,10 +109,10 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
         <div className="flex items-center justify-between p-4 border-b border-neutral-100">
           <div>
             <h2 className="text-base font-bold text-neutral-900">
-              {initialPatient ? 'Edit Patient Record' : 'Register New Patient'}
+              {initialPatient ? 'Edit Patient Operational Record' : 'Register New Patient'}
             </h2>
             <p className="text-xs text-neutral-500">
-              Enter patient medical history, address, emergency contact, and requested care plans.
+              Capture operational intake details: contact numbers, family coordinator, service address, and scheduling notes.
             </p>
           </div>
           <button
@@ -140,15 +126,21 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
-          {/* Personal Info */}
+          {errors.submit && (
+            <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 text-xs">
+              {errors.submit}
+            </div>
+          )}
+
+          {/* Core Patient Info */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="sm:col-span-2 space-y-1">
+            <div className="space-y-1">
               <label className="font-semibold text-neutral-800">
-                Full Name <span className="text-rose-600">*</span>
+                Patient Name <span className="text-rose-600">*</span>
               </label>
               <input
                 type="text"
-                placeholder="e.g. Col. Pradeep Menon (Retd.)"
+                placeholder="e.g. Anand Kumar"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className="w-full px-3 py-2 text-xs border border-neutral-300 rounded-lg bg-white focus:outline-hidden focus:ring-1 focus:ring-teal-700"
@@ -157,46 +149,21 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
             </div>
 
             <div className="space-y-1">
-              <label className="font-semibold text-neutral-800">Age</label>
-              <input
-                type="number"
-                value={age}
-                onChange={(e) => setAge(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-neutral-300 rounded-lg bg-white"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="space-y-1">
-              <label className="font-semibold text-neutral-800">Gender</label>
-              <select
-                value={gender}
-                onChange={(e) => setGender(e.target.value as any)}
-                className="w-full px-3 py-2 text-xs border border-neutral-300 rounded-lg bg-white"
-              >
-                <option value="Male">Male</option>
-                <option value="Female">Female</option>
-                <option value="Other">Other</option>
-              </select>
-            </div>
-
-            <div className="space-y-1">
               <label className="font-semibold text-neutral-800">
-                Phone Number <span className="text-rose-600">*</span>
+                Contact Number <span className="text-rose-600">*</span>
               </label>
               <input
                 type="text"
                 placeholder="+91 98450 XXXXX"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-neutral-300 rounded-lg bg-white"
+                className="w-full px-3 py-2 text-xs border border-neutral-300 rounded-lg bg-white font-mono"
               />
               {errors.phone && <p className="text-[11px] text-rose-600">{errors.phone}</p>}
             </div>
 
             <div className="space-y-1">
-              <label className="font-semibold text-neutral-800">Account Status</label>
+              <label className="font-semibold text-neutral-800">Status</label>
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as PatientStatus)}
@@ -209,15 +176,15 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
             </div>
           </div>
 
-          {/* Contact Person Details */}
+          {/* Primary Family Contact */}
           <div className="p-3.5 bg-neutral-50 border border-neutral-200/80 rounded-lg space-y-3">
-            <div className="font-semibold text-neutral-800">Primary Family Contact / Care Coordinator</div>
+            <div className="font-semibold text-neutral-800">Family Contact / Coordinator</div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1">
-                <label className="text-[11px] text-neutral-600">Contact Person Name</label>
+                <label className="text-[11px] text-neutral-600">Contact Person Name *</label>
                 <input
                   type="text"
-                  placeholder="e.g. Rahul Menon"
+                  placeholder="Family coordinator name"
                   value={contactPerson}
                   onChange={(e) => setContactPerson(e.target.value)}
                   className="w-full px-3 py-1.5 text-xs border border-neutral-300 rounded-md bg-white"
@@ -237,19 +204,47 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
               </div>
 
               <div className="space-y-1">
-                <label className="text-[11px] text-neutral-600">Contact Phone</label>
+                <label className="text-[11px] text-neutral-600">Family Contact Phone</label>
                 <input
                   type="text"
-                  placeholder="+91 98201 XXXXX"
+                  placeholder="+91 98XXX XXXXX"
                   value={contactPersonPhone}
                   onChange={(e) => setContactPersonPhone(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs border border-neutral-300 rounded-md bg-white"
+                  className="w-full px-3 py-1.5 text-xs border border-neutral-300 rounded-md bg-white font-mono"
                 />
               </div>
             </div>
           </div>
 
-          {/* Address */}
+          {/* Emergency Contact */}
+          <div className="p-3.5 bg-rose-50/40 border border-rose-200/70 rounded-lg space-y-3">
+            <div className="font-semibold text-neutral-800">Emergency Contact (Optional — defaults to Family Contact)</div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                type="text"
+                placeholder="Emergency contact name"
+                value={emergencyName}
+                onChange={(e) => setEmergencyName(e.target.value)}
+                className="w-full px-3 py-1.5 text-xs border border-neutral-300 rounded-md bg-white"
+              />
+              <input
+                type="text"
+                placeholder="Relationship"
+                value={emergencyRelation}
+                onChange={(e) => setEmergencyRelation(e.target.value)}
+                className="w-full px-3 py-1.5 text-xs border border-neutral-300 rounded-md bg-white"
+              />
+              <input
+                type="text"
+                placeholder="Emergency phone"
+                value={emergencyPhone}
+                onChange={(e) => setEmergencyPhone(e.target.value)}
+                className="w-full px-3 py-1.5 text-xs border border-neutral-300 rounded-md bg-white font-mono"
+              />
+            </div>
+          </div>
+
+          {/* Service Address */}
           <div className="space-y-2">
             <div className="space-y-1">
               <label className="font-semibold text-neutral-800">
@@ -265,12 +260,12 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
               {errors.address && <p className="text-[11px] text-rose-600">{errors.address}</p>}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <div className="space-y-1">
                 <label className="text-[11px] text-neutral-600">Locality</label>
                 <input
                   type="text"
-                  placeholder="e.g. Koramangala 4th Block"
+                  placeholder="e.g. Indiranagar"
                   value={locality}
                   onChange={(e) => setLocality(e.target.value)}
                   className="w-full px-3 py-1.5 text-xs border border-neutral-300 rounded-md bg-white"
@@ -291,72 +286,59 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
                 <label className="text-[11px] text-neutral-600">Pincode</label>
                 <input
                   type="text"
-                  placeholder="560034"
+                  placeholder="560038"
                   value={pincode}
                   onChange={(e) => setPincode(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs border border-neutral-300 rounded-md bg-white font-mono"
+                />
+                {errors.pincode && <p className="text-[11px] text-rose-600">{errors.pincode}</p>}
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] text-neutral-600">Landmark</label>
+                <input
+                  type="text"
+                  placeholder="Near park / gate"
+                  value={landmark}
+                  onChange={(e) => setLandmark(e.target.value)}
                   className="w-full px-3 py-1.5 text-xs border border-neutral-300 rounded-md bg-white"
                 />
               </div>
             </div>
           </div>
 
-          {/* Medical Conditions & Allergies */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="font-semibold text-neutral-800">
-                Medical Conditions (comma-separated)
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. Post-Knee Replacement, Hypertension, Parkinson"
-                value={medicalConditionsInput}
-                onChange={(e) => setMedicalConditionsInput(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-neutral-300 rounded-lg bg-white"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="font-semibold text-neutral-800">
-                Known Drug / Environmental Allergies
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. Penicillin, Sulfa, Dust"
-                value={allergies}
-                onChange={(e) => setAllergies(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-neutral-300 rounded-lg bg-white"
-              />
-            </div>
-          </div>
-
-          {/* Services Requested Checkboxes */}
+          {/* Required Service Type */}
           <div className="space-y-1.5">
             <label className="font-semibold text-neutral-800">
-              Services Requested
+              Required Service Type
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 bg-neutral-50 border border-neutral-200/80 rounded-lg">
-              {services.map((srv) => (
-                <label key={srv.id} className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={selectedServices.includes(srv.name)}
-                    onChange={() => toggleService(srv.name)}
-                    className="w-3.5 h-3.5 accent-teal-800 rounded"
-                  />
-                  <span className="text-neutral-800">{srv.name}</span>
-                </label>
-              ))}
+              {services.length === 0 ? (
+                <span className="text-neutral-500">No services configured yet.</span>
+              ) : (
+                services.map((srv) => (
+                  <label key={srv.id} className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selectedServices.includes(srv.name)}
+                      onChange={() => toggleService(srv.name)}
+                      className="w-3.5 h-3.5 accent-teal-800 rounded"
+                    />
+                    <span className="text-neutral-800">{srv.name}</span>
+                  </label>
+                ))
+              )}
             </div>
           </div>
 
-          {/* Clinical Notes */}
+          {/* Scheduling Notes */}
           <div className="space-y-1">
             <label className="font-semibold text-neutral-800">
-              Operational Notes & Special Instructions
+              Scheduling & Access Notes
             </label>
             <textarea
               rows={2}
-              placeholder="e.g. Walker dependent, morning tea preference, elevator availability..."
+              placeholder="e.g. Preferred morning visit slot, apartment security gate instructions, lift access..."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               className="w-full px-3 py-2 text-xs border border-neutral-300 rounded-lg bg-white"
@@ -374,9 +356,10 @@ export const PatientFormModal: React.FC<PatientFormModalProps> = ({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-lg shadow-xs transition-colors"
+              disabled={submitting}
+              className="px-4 py-2 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 disabled:opacity-60 rounded-lg shadow-xs transition-colors cursor-pointer"
             >
-              {initialPatient ? 'Save Changes' : 'Register Patient'}
+              {submitting ? 'Saving...' : initialPatient ? 'Save Changes' : 'Register Patient'}
             </button>
           </div>
         </form>

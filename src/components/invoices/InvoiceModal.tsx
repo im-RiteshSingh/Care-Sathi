@@ -144,16 +144,25 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                 </div>
               </div>
               <div className="text-[11px] text-neutral-500 mt-2 space-y-0.5 leading-relaxed">
-                <div>{settings.headquarters}, {settings.city}</div>
-                <div>Clinical Reg No: <strong>{settings.registrationNumber}</strong> · GSTIN: <strong>{settings.gstin}</strong></div>
-                <div>Phone: {settings.contactPhone} · 24/7 Helpline: {settings.emergencyHotline}</div>
-                <div>Email: {settings.contactEmail}</div>
+                <div>{settings.headquarters || 'Agency Address'}, {settings.city || 'India'}</div>
+                {(settings.registrationNumber || settings.gstin) && (
+                  <div>
+                    {settings.registrationNumber ? `Reg No: ${settings.registrationNumber}` : ''}
+                    {settings.registrationNumber && settings.gstin ? ' · ' : ''}
+                    {settings.gstin ? `GSTIN: ${settings.gstin}` : ''}
+                  </div>
+                )}
+                <div>
+                  {settings.contactPhone ? `Phone: ${settings.contactPhone}` : ''}
+                  {settings.emergencyHotline ? ` · Helpline: ${settings.emergencyHotline}` : ''}
+                </div>
+                {settings.contactEmail && <div>Email: {settings.contactEmail}</div>}
               </div>
             </div>
 
             <div className="sm:text-right space-y-1">
               <span className="text-xs uppercase tracking-wider font-bold text-neutral-400 block">
-                TAX INVOICE / CARE RECEIPT
+                CARE VISIT INVOICE / RECEIPT
               </span>
               <div className="font-mono text-base font-bold text-neutral-900 tabular-nums">
                 {invoiceNumber}
@@ -169,7 +178,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                       : 'bg-teal-100 text-teal-900'
                   }`}
                 >
-                  {isCompleted ? 'PAID / COMPLETED' : appointment.status}
+                  {isCompleted ? 'COMPLETED VISIT' : appointment.status}
                 </span>
               </div>
             </div>
@@ -185,7 +194,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                 {appointment.patientName}
               </div>
               <div className="text-neutral-600 text-[11px] mt-0.5">
-                {patient ? `${patient.age} yrs · ${patient.gender}` : 'Enrolled Homecare Patient'}
+                Enrolled Homecare Client
               </div>
               <div className="text-neutral-700 text-[11px] mt-1 leading-relaxed">
                 {appointment.patientAddress}
@@ -202,13 +211,13 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
 
             <div>
               <div className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider mb-1">
-                ATTENDING CLINICAL DISPATCH:
+                ATTENDING HOMECARE STAFF:
               </div>
               <div className="text-sm font-bold text-neutral-900">
                 {appointment.caregiverName || 'Designated Homecare Specialist'}
               </div>
               <div className="text-neutral-600 text-[11px] mt-0.5">
-                Cadre: {caregiver?.type || 'Licensed Clinical Staff'}
+                Cadre: {caregiver?.type || 'Caregiver / Field Staff'}
               </div>
               <div className="text-neutral-600 text-[11px]">
                 Shift: {caregiver?.shift || 'Scheduled Dispatch'}
@@ -239,7 +248,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   <td className="p-3">
                     <div className="font-bold text-neutral-900">{appointment.serviceName}</div>
                     <div className="text-[11px] text-neutral-500 mt-0.5 leading-relaxed">
-                      {service?.description || 'Home-based professional healthcare assistance and vital sign monitoring.'}
+                      {service?.description || 'Home-based professional healthcare assistance visit.'}
                     </div>
                   </td>
                   <td className="p-3 font-mono text-neutral-600">
@@ -255,20 +264,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                     ₹{baseRate.toLocaleString('en-IN')}
                   </td>
                 </tr>
-
-                <tr>
-                  <td className="p-3 text-neutral-400 font-mono">02</td>
-                  <td className="p-3">
-                    <div className="font-medium text-neutral-800">Clinical Sanitization & Infection Control Kit</div>
-                    <div className="text-[11px] text-neutral-500">
-                      Sterile gloves, surface disinfectants, bio-waste collection protocol.
-                    </div>
-                  </td>
-                  <td className="p-3 font-mono text-neutral-600">999319</td>
-                  <td className="p-3 text-center text-neutral-500">1 kit</td>
-                  <td className="p-3 text-right font-mono tabular-nums text-neutral-800">₹0</td>
-                  <td className="p-3 text-right font-mono text-neutral-700 tabular-nums">Inclusive</td>
-                </tr>
               </tbody>
             </table>
           </div>
@@ -277,10 +272,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
           <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
             <div className="max-w-xs text-[11px] text-neutral-500 space-y-1">
               <div className="font-semibold text-neutral-700 uppercase tracking-wide">
-                Statutory GST Exemption Note:
+                Statutory GST Note:
               </div>
               <p className="leading-relaxed">
-                Health care services provided by a clinical establishment, an authorised medical practitioner or paramedics are exempted from Goods and Services Tax vide Notification No. 12/2017-Central Tax (Rate).
+                Home health care services subject to applicable GST rules as per Notification No. 12/2017-Central Tax (Rate).
               </p>
             </div>
 
@@ -306,64 +301,38 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
             </div>
           </div>
 
-          {/* Clinical Vitals & Visit Notes Summary (Key proof of visit for Insurance/Mediclaim) */}
-          {(appointment.clinicalVitals || appointment.visitNotes) && (
-            <div className="p-3.5 bg-neutral-50 rounded-lg border border-neutral-200 space-y-2">
+          {/* Visit Completion Summary */}
+          {appointment.visitNotes && (
+            <div className="p-3.5 bg-neutral-50 rounded-lg border border-neutral-200 space-y-1">
               <div className="font-semibold text-teal-900 flex items-center gap-1.5">
-                <HeartPulse className="w-3.5 h-3.5 text-teal-700" />
-                <span>Certified Clinical Observations & Vitals at Visit</span>
+                <CheckCircle2 className="w-3.5 h-3.5 text-teal-700" />
+                <span>Operational Visit Summary</span>
               </div>
-
-              {appointment.clinicalVitals && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-[11px] text-neutral-800">
-                  <div className="p-1.5 bg-white rounded border border-neutral-200">
-                    <span className="text-[10px] text-neutral-400 block">BP:</span>
-                    <strong>{appointment.clinicalVitals.bloodPressure || '120/80'}</strong>
-                  </div>
-                  <div className="p-1.5 bg-white rounded border border-neutral-200">
-                    <span className="text-[10px] text-neutral-400 block">Pulse:</span>
-                    <strong>{appointment.clinicalVitals.pulse || '74'} bpm</strong>
-                  </div>
-                  <div className="p-1.5 bg-white rounded border border-neutral-200">
-                    <span className="text-[10px] text-neutral-400 block">SpO2:</span>
-                    <strong>{appointment.clinicalVitals.spo2 || '98'}%</strong>
-                  </div>
-                  <div className="p-1.5 bg-white rounded border border-neutral-200">
-                    <span className="text-[10px] text-neutral-400 block">Blood Glucose:</span>
-                    <strong>{appointment.clinicalVitals.bloodSugar || '135'} mg/dL</strong>
-                  </div>
-                </div>
-              )}
-
-              {appointment.visitNotes && (
-                <div className="text-[11px] text-neutral-700 pt-1">
-                  <span className="font-medium text-neutral-900">Field Notes: </span>
-                  {appointment.visitNotes}
-                </div>
-              )}
+              <div className="text-[11px] text-neutral-700 pt-1">
+                {appointment.visitNotes}
+              </div>
             </div>
           )}
 
-          {/* Banking / UPI & Authorized Signature */}
-          <div className="pt-4 border-t border-neutral-200 grid grid-cols-1 sm:grid-cols-2 gap-4 items-end text-[11px]">
+          {/* Agency Signatory */}
+          <div className="pt-4 border-t border-neutral-200 flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4 text-[11px]">
             <div className="space-y-1 text-neutral-600">
-              <div className="font-semibold text-neutral-900">Agency Settlement Details:</div>
-              <div>Account Name: <strong>Aarogya HomeCare Solutions Pvt Ltd</strong></div>
-              <div>Bank: ICICI Bank, Koramangala Branch · IFSC: ICIC0000123</div>
-              <div>A/C No: <strong className="font-mono">50200088912345</strong></div>
-              <div>Direct UPI VPA: <strong className="font-mono text-teal-800">aarogya.homecare@icici</strong></div>
+              <div className="font-semibold text-neutral-900">Issued By:</div>
+              <div><strong>{settings.agencyName}</strong></div>
+              {settings.contactPhone && <div>Support: {settings.contactPhone}</div>}
+              {settings.contactEmail && <div>Email: {settings.contactEmail}</div>}
             </div>
 
             <div className="text-right space-y-1">
               <div className="inline-block p-2 border border-dashed border-teal-800/40 rounded bg-teal-50/50 text-center">
-                <div className="w-32 h-6 border-b border-neutral-300 mx-auto mb-1 flex items-center justify-center font-serif italic text-teal-900 text-xs">
-                  A. Swaminathan
+                <div className="w-36 h-6 border-b border-neutral-300 mx-auto mb-1 flex items-center justify-center font-semibold text-teal-900 text-xs">
+                  {settings.agencyName}
                 </div>
                 <div className="font-bold text-neutral-900 text-[10px]">
-                  Authorized Medical Signatory
+                  Authorized Agency Operations
                 </div>
                 <div className="text-[9px] text-teal-800 font-mono">
-                  Digitally Authenticated by CareSaathi
+                  Generated via CareSaathi
                 </div>
               </div>
             </div>
@@ -371,7 +340,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
 
           {/* Footer Terms */}
           <div className="text-[10px] text-neutral-400 text-center border-t border-neutral-100 pt-3">
-            This is a computer-generated clinical tax invoice and home visit delivery certificate. Verified by CareSaathi Agency Operations.
+            Computer-generated homecare visit receipt for {settings.agencyName}.
           </div>
         </div>
 

@@ -1,0 +1,820 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // GLOBAL HARDENED PRIMITIVES
+    // ---------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 180 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Membership lookups (authoritative RBAC & tenant binding)
+    function membershipExists() {
+      return isVerified() && exists(/databases/$(database)/documents/memberships/$(request.auth.uid));
+    }
+
+    function memberDoc() {
+      return get(/databases/$(database)/documents/memberships/$(request.auth.uid)).data;
+    }
+
+    function isActiveMember() {
+      return membershipExists() && memberDoc().status == 'Active';
+    }
+
+    function memberAgencyId() {
+      return memberDoc().agencyId;
+    }
+
+    function memberRole() {
+      return memberDoc().role;
+    }
+
+    function memberStaffId() {
+      return ('staffId' in memberDoc()) ? memberDoc().staffId : '';
+    }
+
+    function isOwner() {
+      return isActiveMember() && memberRole() == 'OWNER';
+    }
+
+    function isAgencyManager() {
+      return isActiveMember() && (memberRole() == 'OWNER' || memberRole() == 'ADMIN');
+    }
+
+    function isStaffMember() {
+      return isActiveMember() && memberRole() == 'STAFF';
+    }
+
+    // ---------------------------------------------------------
+    // VALIDATION BLUEPRINTS (CALL ON CREATE AND UPDATE)
+    // ---------------------------------------------------------
+    function isValidAgency(data) {
+      return data.keys().hasAll([
+        'agencyId', 'agencyName', 'tagline', 'registrationNumber', 'gstin',
+        'contactEmail', 'contactPhone', 'emergencyHotline', 'headquarters', 'city',
+        'currency', 'autoConfirmOnline', 'smsNotifications', 'whatsappAlerts',
+        'ownerUid', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'agencyId', 'agencyName', 'tagline', 'registrationNumber', 'gstin',
+        'contactEmail', 'contactPhone', 'emergencyHotline', 'headquarters', 'city',
+        'currency', 'autoConfirmOnline', 'smsNotifications', 'whatsappAlerts',
+        'ownerUid', 'status', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.agencyId)
+      && isNonEmptyStr(data.agencyName, 160)
+      && data.tagline is string && data.tagline.size() <= 200
+      && data.registrationNumber is string && data.registrationNumber.size() <= 80
+      && data.gstin is string && data.gstin.size() <= 20
+      && data.contactEmail is string && data.contactEmail.size() <= 160
+      && data.contactPhone is string && data.contactPhone.size() <= 30
+      && data.emergencyHotline is string && data.emergencyHotline.size() <= 30
+      && data.headquarters is string && data.headquarters.size() <= 300
+      && data.city is string && data.city.size() <= 120
+      && data.currency is string && data.currency.size() <= 20
+      && data.autoConfirmOnline is bool
+      && data.smsNotifications is bool
+      && data.whatsappAlerts is bool
+      && isValidId(data.ownerUid)
+      && data.status in ['Active', 'Suspended']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'agencyId', 'agencyName', 'role', 'status', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly(['uid', 'email', 'name', 'agencyId', 'agencyName', 'role', 'staffId', 'status', 'createdAt', 'updatedAt'])
+      && isValidId(data.uid)
+      && isNonEmptyStr(data.email, 160)
+      && isNonEmptyStr(data.name, 120)
+      && isValidId(data.agencyId)
+      && isNonEmptyStr(data.agencyName, 160)
+      && data.role in ['OWNER', 'ADMIN', 'STAFF']
+      && isOptStr(data, 'staffId', 128)
+      && data.status in ['Active', 'Inactive']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidMembership(data) {
+      return data.keys().hasAll(['userId', 'agencyId', 'agencyName', 'email', 'name', 'role', 'status', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly(['userId', 'agencyId', 'agencyName', 'email', 'name', 'role', 'staffId', 'invitationId', 'status', 'createdAt', 'updatedAt'])
+      && isValidId(data.userId)
+      && isValidId(data.agencyId)
+      && isNonEmptyStr(data.agencyName, 160)
+      && isNonEmptyStr(data.email, 160)
+      && isNonEmptyStr(data.name, 120)
+      && data.role in ['OWNER', 'ADMIN', 'STAFF']
+      && isOptStr(data, 'staffId', 128)
+      && isOptStr(data, 'invitationId', 128)
+      && data.status in ['Active', 'Inactive']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidInvitation(data) {
+      return data.keys().hasAll([
+        'id', 'agencyId', 'agencyName', 'email', 'name', 'role',
+        'status', 'invitedByUid', 'invitedByName', 'expiresAt', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'agencyId', 'agencyName', 'email', 'name', 'role',
+        'staffId', 'staffType', 'phone', 'shift',
+        'status', 'invitedByUid', 'invitedByName', 'acceptedByUid', 'expiresAt', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && isValidId(data.agencyId)
+      && isNonEmptyStr(data.agencyName, 160)
+      && isNonEmptyStr(data.email, 160)
+      && isNonEmptyStr(data.name, 120)
+      && data.role in ['ADMIN', 'STAFF']
+      && isOptStr(data, 'staffId', 128)
+      && (!('staffType' in data) || data.staffType in ['Nurse', 'Caregiver', 'Physiotherapist', 'Patient attendant'])
+      && isOptStr(data, 'phone', 30)
+      && isOptStr(data, 'shift', 80)
+      && data.status in ['Pending', 'Accepted', 'Revoked']
+      && isValidId(data.invitedByUid)
+      && isNonEmptyStr(data.invitedByName, 120)
+      && isOptStr(data, 'acceptedByUid', 128)
+      && data.expiresAt is timestamp
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidPatient(data) {
+      return data.keys().hasAll([
+        'id', 'agencyId', 'name', 'phone', 'contactPerson', 'contactPersonPhone',
+        'contactPersonRelation', 'address', 'locality', 'city', 'pincode',
+        'servicesRequested', 'status', 'registeredDate', 'emergencyContact', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'agencyId', 'name', 'phone', 'contactPerson', 'contactPersonPhone',
+        'contactPersonRelation', 'address', 'locality', 'city', 'pincode', 'landmark',
+        'servicesRequested', 'status', 'registeredDate', 'notes', 'emergencyContact',
+        'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && isValidId(data.agencyId)
+      && isNonEmptyStr(data.name, 120)
+      && isNonEmptyStr(data.phone, 25)
+      && isNonEmptyStr(data.contactPerson, 120)
+      && data.contactPersonPhone is string && data.contactPersonPhone.size() <= 25
+      && data.contactPersonRelation is string && data.contactPersonRelation.size() <= 60
+      && isNonEmptyStr(data.address, 350)
+      && data.locality is string && data.locality.size() <= 120
+      && data.city is string && data.city.size() <= 80
+      && data.pincode is string && data.pincode.size() <= 12
+      && isOptStr(data, 'landmark', 160)
+      && isOptStr(data, 'notes', 1000)
+      && data.servicesRequested is list && data.servicesRequested.size() <= 20
+      && (data.servicesRequested.size() == 0 || data.servicesRequested[0] is string)
+      && data.status in ['Active', 'On-hold', 'Inactive']
+      && isNonEmptyStr(data.registeredDate, 30)
+      && data.emergencyContact is map
+      && data.emergencyContact.keys().hasAll(['name', 'relation', 'phone'])
+      && data.emergencyContact.keys().hasOnly(['name', 'relation', 'phone'])
+      && data.emergencyContact.name is string && data.emergencyContact.name.size() <= 120
+      && data.emergencyContact.relation is string && data.emergencyContact.relation.size() <= 60
+      && data.emergencyContact.phone is string && data.emergencyContact.phone.size() <= 25
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidStaff(data) {
+      return data.keys().hasAll([
+        'id', 'agencyId', 'name', 'email', 'phone', 'type', 'skills',
+        'status', 'experienceYears', 'rating', 'shift', 'joinedDate',
+        'leaveDates', 'assignedAppointmentsCount', 'city', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'agencyId', 'userId', 'name', 'email', 'phone', 'type', 'skills',
+        'status', 'experienceYears', 'rating', 'shift', 'joinedDate',
+        'leaveDates', 'assignedAppointmentsCount', 'city', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && isValidId(data.agencyId)
+      && isOptStr(data, 'userId', 128)
+      && isNonEmptyStr(data.name, 120)
+      && isNonEmptyStr(data.email, 160)
+      && isNonEmptyStr(data.phone, 25)
+      && data.type in ['Nurse', 'Caregiver', 'Physiotherapist', 'Patient attendant']
+      && data.skills is list && data.skills.size() <= 25
+      && (data.skills.size() == 0 || data.skills[0] is string)
+      && data.status in ['Active', 'On Leave', 'Inactive']
+      && data.experienceYears is number && data.experienceYears >= 0 && data.experienceYears <= 70
+      && data.rating is number && data.rating >= 0 && data.rating <= 5
+      && isNonEmptyStr(data.shift, 80)
+      && isNonEmptyStr(data.joinedDate, 30)
+      && data.leaveDates is list && data.leaveDates.size() <= 120
+      && (data.leaveDates.size() == 0 || data.leaveDates[0] is string)
+      && data.assignedAppointmentsCount is number && data.assignedAppointmentsCount >= 0
+      && isNonEmptyStr(data.city, 80)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidService(data) {
+      return data.keys().hasAll([
+        'id', 'agencyId', 'name', 'category', 'durationMinutes', 'baseRateINR',
+        'billingType', 'description', 'requiredStaffType', 'isActive', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'agencyId', 'name', 'category', 'durationMinutes', 'baseRateINR',
+        'billingType', 'description', 'requiredStaffType', 'isActive', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && isValidId(data.agencyId)
+      && isNonEmptyStr(data.name, 140)
+      && isNonEmptyStr(data.category, 80)
+      && data.durationMinutes is number && data.durationMinutes >= 15 && data.durationMinutes <= 1440
+      && data.baseRateINR is number && data.baseRateINR >= 0 && data.baseRateINR <= 1000000
+      && data.billingType in ['per_visit', 'daily', 'monthly']
+      && data.description is string && data.description.size() <= 600
+      && data.requiredStaffType in ['Nurse', 'Caregiver', 'Physiotherapist', 'Patient attendant']
+      && data.isActive is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAppointment(data) {
+      return data.keys().hasAll([
+        'id', 'agencyId', 'patientId', 'patientName', 'patientPhone', 'patientAddress',
+        'serviceId', 'serviceName', 'date', 'startTime', 'durationMinutes', 'endTime',
+        'status', 'isRecurring', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'agencyId', 'patientId', 'patientName', 'patientPhone', 'patientAddress',
+        'serviceId', 'serviceName', 'caregiverId', 'caregiverName', 'caregiverPhone',
+        'date', 'startTime', 'durationMinutes', 'endTime', 'status', 'isRecurring',
+        'recurrenceConfig', 'parentRecurringId', 'notes', 'visitNotes',
+        'reportedIssue', 'reportedIssueAt', 'startedAt', 'completedAt',
+        'cancelledAt', 'noShowAt', 'createdByUid', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && isValidId(data.agencyId)
+      && isValidId(data.patientId)
+      && isNonEmptyStr(data.patientName, 120)
+      && data.patientPhone is string && data.patientPhone.size() <= 25
+      && data.patientAddress is string && data.patientAddress.size() <= 350
+      && isValidId(data.serviceId)
+      && isNonEmptyStr(data.serviceName, 140)
+      && isOptStr(data, 'caregiverId', 128)
+      && isOptStr(data, 'caregiverName', 120)
+      && isOptStr(data, 'caregiverPhone', 25)
+      && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+      && data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^\\d{2}:\\d{2}$')
+      && data.durationMinutes is number && data.durationMinutes >= 15 && data.durationMinutes <= 1440
+      && data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^\\d{2}:\\d{2}$')
+      && data.status in ['Scheduled', 'Confirmed', 'In Progress', 'Completed', 'Cancelled', 'No-show']
+      && data.isRecurring is bool
+      && (!('recurrenceConfig' in data) || data.recurrenceConfig is map)
+      && isOptStr(data, 'parentRecurringId', 128)
+      && isOptStr(data, 'notes', 1000)
+      && isOptStr(data, 'visitNotes', 1000)
+      && isOptStr(data, 'reportedIssue', 500)
+      && isOptStr(data, 'reportedIssueAt', 40)
+      && isOptStr(data, 'startedAt', 40)
+      && isOptStr(data, 'completedAt', 40)
+      && isOptStr(data, 'cancelledAt', 40)
+      && isOptStr(data, 'noShowAt', 40)
+      && isOptStr(data, 'createdByUid', 128)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffLeave(data) {
+      return data.keys().hasAll(['id', 'agencyId', 'staffId', 'date', 'status', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly(['id', 'agencyId', 'staffId', 'staffName', 'date', 'reason', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+      && isValidId(data.id)
+      && isValidId(data.agencyId)
+      && isValidId(data.staffId)
+      && isOptStr(data, 'staffName', 120)
+      && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+      && isOptStr(data, 'reason', 300)
+      && data.status in ['Approved', 'Cancelled']
+      && isOptStr(data, 'createdByUid', 128)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAppointmentEvent(data) {
+      return data.keys().hasAll(['id', 'agencyId', 'appointmentId', 'type', 'action', 'actorUid', 'actorName', 'actorRole', 'createdAt'])
+      && data.keys().hasOnly(['id', 'agencyId', 'appointmentId', 'caregiverId', 'type', 'action', 'actorUid', 'actorName', 'actorRole', 'details', 'previousValue', 'newValue', 'createdAt'])
+      && isValidId(data.id)
+      && isValidId(data.agencyId)
+      && isValidId(data.appointmentId)
+      && isOptStr(data, 'caregiverId', 128)
+      && data.type in ['STATUS_CHANGE', 'ASSIGNMENT', 'CREATED', 'ISSUE_REPORTED', 'NOTE_ADDED']
+      && isNonEmptyStr(data.action, 240)
+      && isValidId(data.actorUid)
+      && isNonEmptyStr(data.actorName, 120)
+      && data.actorRole in ['OWNER', 'ADMIN', 'STAFF']
+      && isOptStr(data, 'details', 500)
+      && isOptStr(data, 'previousValue', 120)
+      && isOptStr(data, 'newValue', 120)
+      && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'agencyId', 'actorUid', 'actorName', 'actorRole', 'type', 'action', 'createdAt'])
+      && data.keys().hasOnly(['id', 'agencyId', 'actorUid', 'actorName', 'actorRole', 'type', 'action', 'details', 'createdAt'])
+      && isValidId(data.id)
+      && isValidId(data.agencyId)
+      && isValidId(data.actorUid)
+      && isNonEmptyStr(data.actorName, 120)
+      && data.actorRole in ['OWNER', 'ADMIN', 'STAFF']
+      && data.type in ['STATUS_CHANGE', 'ASSIGNMENT', 'CREATED', 'ISSUE_REPORTED', 'NOTE_ADDED', 'SECURITY']
+      && isNonEmptyStr(data.action, 240)
+      && isOptStr(data, 'details', 600)
+      && data.createdAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // COLLECTION SECURITY RULES
+    // ---------------------------------------------------------
+
+    // 1. AGENCIES
+    match /agencies/{agencyId} {
+      allow get: if isValidId(agencyId) && isActiveMember() && memberAgencyId() == agencyId;
+      allow list: if false;
+
+      // Atomic Owner onboarding: only if user has no existing membership & creates their own membership in same batch
+      allow create: if isVerified()
+        && isValidId(agencyId)
+        && isValidAgency(incoming())
+        && incoming().agencyId == agencyId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'Active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && !exists(/databases/$(database)/documents/memberships/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.agencyId == agencyId
+        && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.role == 'OWNER';
+
+      // Only Owner of this agency can update agency profile/settings
+      allow update: if isValidId(agencyId)
+        && isOwner()
+        && memberAgencyId() == agencyId
+        && isValidAgency(incoming())
+        && incoming().agencyId == existing().agencyId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'agencyName', 'tagline', 'registrationNumber', 'gstin',
+          'contactEmail', 'contactPhone', 'emergencyHotline', 'headquarters', 'city',
+          'currency', 'autoConfirmOnline', 'smsNotifications', 'whatsappAlerts', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // 2. USERS
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (
+        (isVerified() && request.auth.uid == userId) ||
+        (isAgencyManager() && existing().agencyId == memberAgencyId())
+      );
+
+      allow list: if isAgencyManager() && resource.data.agencyId == memberAgencyId();
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().status == 'Active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.agencyId == incoming().agencyId
+        && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.role == incoming().role;
+
+      // Only Owner of same agency can update user status/role (cannot demote Owner or alter agencyId)
+      allow update: if isValidId(userId)
+        && isOwner()
+        && existing().agencyId == memberAgencyId()
+        && existing().role != 'OWNER'
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().agencyId == existing().agencyId
+        && incoming().role in ['ADMIN', 'STAFF']
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'role', 'name', 'staffId', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // 3. MEMBERSHIPS (Authoritative RBAC & Tenant Binding)
+    match /memberships/{userId} {
+      allow get: if isValidId(userId) && (
+        (isVerified() && request.auth.uid == userId) ||
+        (isAgencyManager() && existing().agencyId == memberAgencyId())
+      );
+
+      allow list: if isAgencyManager() && resource.data.agencyId == memberAgencyId();
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidMembership(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().status == 'Active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          // Path A: Agency Owner onboarding
+          (
+            incoming().role == 'OWNER'
+            && !exists(/databases/$(database)/documents/agencies/$(incoming().agencyId))
+            && getAfter(/databases/$(database)/documents/agencies/$(incoming().agencyId)).data.ownerUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.agencyId == incoming().agencyId
+          ) ||
+          // Path B: Valid Invitation activation (Admin or Caregiver)
+          (
+            incoming().role in ['ADMIN', 'STAFF']
+            && 'invitationId' in incoming()
+            && isValidId(incoming().invitationId)
+            && exists(/databases/$(database)/documents/invitations/$(incoming().invitationId))
+            && get(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.status == 'Pending'
+            && request.time < get(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.expiresAt
+            && get(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.email == request.auth.token.email
+            && get(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.agencyId == incoming().agencyId
+            && get(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.role == incoming().role
+            && getAfter(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.status == 'Accepted'
+            && getAfter(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.acceptedByUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.agencyId == incoming().agencyId
+          )
+        );
+
+      // Only Owner of same agency can activate/deactivate non-owner employees
+      allow update: if isValidId(userId)
+        && isOwner()
+        && existing().agencyId == memberAgencyId()
+        && existing().role != 'OWNER'
+        && userId != request.auth.uid
+        && isValidMembership(incoming())
+        && incoming().userId == existing().userId
+        && incoming().agencyId == existing().agencyId
+        && incoming().email == existing().email
+        && incoming().role in ['ADMIN', 'STAFF']
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'role', 'staffId', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // 4. INVITATIONS
+    match /invitations/{invitationId} {
+      allow get: if isValidId(invitationId) && isVerified() && (
+        (existing().email == request.auth.token.email) ||
+        (isAgencyManager() && existing().agencyId == memberAgencyId())
+      );
+
+      allow list: if isAgencyManager() && resource.data.agencyId == memberAgencyId();
+
+      allow create: if isValidId(invitationId)
+        && isAgencyManager()
+        && isValidInvitation(incoming())
+        && incoming().id == invitationId
+        && incoming().agencyId == memberAgencyId()
+        && incoming().status == 'Pending'
+        && incoming().expiresAt > request.time
+        && incoming().invitedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(invitationId)
+        && isVerified()
+        && isValidInvitation(incoming())
+        && incoming().id == existing().id
+        && incoming().agencyId == existing().agencyId
+        && incoming().email == existing().email
+        && incoming().role == existing().role
+        && incoming().invitedByUid == existing().invitedByUid
+        && incoming().expiresAt == existing().expiresAt
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Invited employee accepting pending unexpired invite atomically with membership creation
+          (
+            existing().status == 'Pending'
+            && request.time < existing().expiresAt
+            && existing().email == request.auth.token.email
+            && incoming().status == 'Accepted'
+            && incoming().acceptedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.agencyId == existing().agencyId
+            && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.role == existing().role
+          ) ||
+          // Action 2: Owner/Admin revoking a pending invite
+          (
+            isAgencyManager()
+            && existing().agencyId == memberAgencyId()
+            && existing().status == 'Pending'
+            && incoming().status == 'Revoked'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 5. PATIENTS (Operational Intake Only - Never Readable Directly by Caregivers)
+    match /patients/{patientId} {
+      allow get: if isValidId(patientId) && isAgencyManager() && existing().agencyId == memberAgencyId();
+      allow list: if isAgencyManager() && resource.data.agencyId == memberAgencyId();
+
+      allow create: if isValidId(patientId)
+        && isAgencyManager()
+        && isValidPatient(incoming())
+        && incoming().id == patientId
+        && incoming().agencyId == memberAgencyId()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(patientId)
+        && isAgencyManager()
+        && existing().agencyId == memberAgencyId()
+        && isValidPatient(incoming())
+        && incoming().id == existing().id
+        && incoming().agencyId == existing().agencyId
+        && incoming().registeredDate == existing().registeredDate
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'phone', 'contactPerson', 'contactPersonPhone', 'contactPersonRelation',
+          'address', 'locality', 'city', 'pincode', 'landmark', 'servicesRequested',
+          'status', 'notes', 'emergencyContact', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(patientId) && isOwner() && existing().agencyId == memberAgencyId();
+    }
+
+    // 6. STAFF ROSTER
+    match /staff/{staffId} {
+      allow get: if isValidId(staffId) && isActiveMember() && existing().agencyId == memberAgencyId() && (
+        isAgencyManager() ||
+        (isStaffMember() && (staffId == memberStaffId() || ('userId' in existing() && existing().userId == request.auth.uid)))
+      );
+
+      allow list: if isActiveMember() && resource.data.agencyId == memberAgencyId() && (
+        isAgencyManager() ||
+        (isStaffMember() && resource.data.userId == request.auth.uid)
+      );
+
+      allow create: if isValidId(staffId)
+        && isAgencyManager()
+        && isValidStaff(incoming())
+        && incoming().id == staffId
+        && incoming().agencyId == memberAgencyId()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(staffId)
+        && isVerified()
+        && isValidStaff(incoming())
+        && incoming().id == existing().id
+        && incoming().agencyId == existing().agencyId
+        && incoming().joinedDate == existing().joinedDate
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Owner/Admin modifying staff details, status, or leaveDates
+          (
+            isAgencyManager()
+            && existing().agencyId == memberAgencyId()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'email', 'phone', 'type', 'skills', 'status', 'experienceYears',
+              'rating', 'shift', 'leaveDates', 'assignedAppointmentsCount', 'city', 'userId', 'updatedAt'
+            ])
+          ) ||
+          // Action 2: Invited staff member linking their UID atomically upon invitation acceptance
+          (
+            (!('userId' in existing()) || existing().userId == '')
+            && existing().email == request.auth.token.email
+            && incoming().userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.agencyId == existing().agencyId
+            && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.staffId == staffId
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 7. SERVICES
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId) && isActiveMember() && existing().agencyId == memberAgencyId();
+      allow list: if isActiveMember() && resource.data.agencyId == memberAgencyId();
+
+      allow create: if isValidId(serviceId)
+        && isAgencyManager()
+        && isValidService(incoming())
+        && incoming().id == serviceId
+        && incoming().agencyId == memberAgencyId()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(serviceId)
+        && isAgencyManager()
+        && existing().agencyId == memberAgencyId()
+        && isValidService(incoming())
+        && incoming().id == existing().id
+        && incoming().agencyId == existing().agencyId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'durationMinutes', 'baseRateINR', 'billingType',
+          'description', 'requiredStaffType', 'isActive', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // 8. APPOINTMENTS
+    match /appointments/{appointmentId} {
+      allow get: if isValidId(appointmentId) && isActiveMember() && existing().agencyId == memberAgencyId() && (
+        isAgencyManager() ||
+        (isStaffMember() && ('caregiverId' in existing()) && existing().caregiverId == memberStaffId())
+      );
+
+      allow list: if isActiveMember() && resource.data.agencyId == memberAgencyId() && (
+        isAgencyManager() ||
+        (isStaffMember() && resource.data.caregiverId == memberStaffId())
+      );
+
+      allow create: if isValidId(appointmentId)
+        && isAgencyManager()
+        && isValidAppointment(incoming())
+        && incoming().id == appointmentId
+        && incoming().agencyId == memberAgencyId()
+        && exists(/databases/$(database)/documents/patients/$(incoming().patientId))
+        && get(/databases/$(database)/documents/patients/$(incoming().patientId)).data.agencyId == memberAgencyId()
+        && (!('caregiverId' in incoming()) || incoming().caregiverId == '' || (
+          exists(/databases/$(database)/documents/staff/$(incoming().caregiverId))
+          && get(/databases/$(database)/documents/staff/$(incoming().caregiverId)).data.agencyId == memberAgencyId()
+        ))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(appointmentId)
+        && isActiveMember()
+        && existing().agencyId == memberAgencyId()
+        && isValidAppointment(incoming())
+        && incoming().id == existing().id
+        && incoming().agencyId == existing().agencyId
+        && incoming().patientId == existing().patientId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Owner or Admin can reschedule, reassign (within same agency), and update status
+          (
+            isAgencyManager()
+            && (!('caregiverId' in incoming()) || incoming().caregiverId == '' || (
+              exists(/databases/$(database)/documents/staff/$(incoming().caregiverId))
+              && get(/databases/$(database)/documents/staff/$(incoming().caregiverId)).data.agencyId == memberAgencyId()
+            ))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'caregiverId', 'caregiverName', 'caregiverPhone', 'date', 'startTime',
+              'durationMinutes', 'endTime', 'status', 'notes', 'visitNotes',
+              'reportedIssue', 'reportedIssueAt', 'startedAt', 'completedAt',
+              'cancelledAt', 'noShowAt', 'updatedAt'
+            ])
+          ) ||
+          // Tier 2: Assigned Caregiver lifecycle actions (non-terminal visits only)
+          (
+            isStaffMember()
+            && ('caregiverId' in existing())
+            && existing().caregiverId == memberStaffId()
+            && existing().status in ['Scheduled', 'Confirmed', 'In Progress']
+            && incoming().status in ['Confirmed', 'In Progress', 'Completed', 'Cancelled', 'No-show']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'startedAt', 'completedAt', 'cancelledAt', 'noShowAt',
+              'visitNotes', 'reportedIssue', 'reportedIssueAt', 'notes', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(appointmentId) && isOwner() && existing().agencyId == memberAgencyId();
+    }
+
+    // 9. STAFF LEAVES
+    match /staff_leaves/{leaveId} {
+      allow get: if isValidId(leaveId) && isActiveMember() && existing().agencyId == memberAgencyId() && (
+        isAgencyManager() ||
+        (isStaffMember() && existing().staffId == memberStaffId())
+      );
+
+      allow list: if isActiveMember() && resource.data.agencyId == memberAgencyId() && (
+        isAgencyManager() ||
+        (isStaffMember() && resource.data.staffId == memberStaffId())
+      );
+
+      allow create: if isValidId(leaveId)
+        && isAgencyManager()
+        && isValidStaffLeave(incoming())
+        && incoming().id == leaveId
+        && incoming().agencyId == memberAgencyId()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(leaveId)
+        && isAgencyManager()
+        && existing().agencyId == memberAgencyId()
+        && isValidStaffLeave(incoming())
+        && incoming().id == existing().id
+        && incoming().agencyId == existing().agencyId
+        && incoming().staffId == existing().staffId
+        && incoming().date == existing().date
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reason', 'updatedAt']);
+
+      allow delete: if isValidId(leaveId) && isAgencyManager() && existing().agencyId == memberAgencyId();
+    }
+
+    // 10. APPOINTMENT EVENTS (Immutable Visit History)
+    match /appointment_events/{eventId} {
+      allow get: if isValidId(eventId) && isActiveMember() && existing().agencyId == memberAgencyId() && (
+        isAgencyManager() ||
+        (isStaffMember() && ('caregiverId' in existing()) && existing().caregiverId == memberStaffId())
+      );
+
+      allow list: if isActiveMember() && resource.data.agencyId == memberAgencyId() && (
+        isAgencyManager() ||
+        (isStaffMember() && resource.data.caregiverId == memberStaffId())
+      );
+
+      allow create: if isValidId(eventId)
+        && isActiveMember()
+        && isValidAppointmentEvent(incoming())
+        && incoming().id == eventId
+        && incoming().agencyId == memberAgencyId()
+        && incoming().actorUid == request.auth.uid
+        && incoming().actorRole == memberRole()
+        && incoming().createdAt == request.time
+        && (
+          isAgencyManager() ||
+          (
+            isStaffMember()
+            && exists(/databases/$(database)/documents/appointments/$(incoming().appointmentId))
+            && get(/databases/$(database)/documents/appointments/$(incoming().appointmentId)).data.agencyId == memberAgencyId()
+            && get(/databases/$(database)/documents/appointments/$(incoming().appointmentId)).data.caregiverId == memberStaffId()
+          )
+        );
+
+      allow update, delete: if false;
+    }
+
+    // 11. AUDIT LOGS (Immutable Security Ledger)
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAgencyManager() && existing().agencyId == memberAgencyId();
+      allow list: if isAgencyManager() && resource.data.agencyId == memberAgencyId();
+
+      allow create: if isValidId(logId)
+        && isActiveMember()
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().agencyId == memberAgencyId()
+        && incoming().actorUid == request.auth.uid
+        && incoming().actorRole == memberRole()
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+  }
+}

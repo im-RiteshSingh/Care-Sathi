@@ -34,6 +34,7 @@ export interface ServiceItem {
 export interface StaffMember {
   id: string;
   agencyId?: string;
+  userId?: string;
   name: string;
   email: string;
   phone: string;
@@ -59,8 +60,8 @@ export interface Patient {
   id: string;
   agencyId?: string;
   name: string;
-  age: number;
-  gender: 'Male' | 'Female' | 'Other';
+  age?: number;
+  gender?: 'Male' | 'Female' | 'Other';
   phone: string;
   contactPerson: string;
   contactPersonPhone: string;
@@ -70,7 +71,7 @@ export interface Patient {
   city: string;
   pincode: string;
   landmark?: string;
-  medicalConditions: string[];
+  medicalConditions?: string[];
   allergies?: string;
   servicesRequested: string[];
   status: PatientStatus;
@@ -98,9 +99,10 @@ export interface ActivityLogEntry {
   id: string;
   agencyId?: string;
   actorId?: string;
+  actorUid?: string;
   actorRole?: UserRole;
   timestamp: string;
-  type: 'STATUS_CHANGE' | 'ASSIGNMENT' | 'CREATED' | 'VITALS_LOGGED' | 'ISSUE_REPORTED' | 'NOTE_ADDED';
+  type: 'STATUS_CHANGE' | 'ASSIGNMENT' | 'CREATED' | 'VITALS_LOGGED' | 'ISSUE_REPORTED' | 'NOTE_ADDED' | 'SECURITY';
   action: string;
   actor: string;
   details?: string;
@@ -137,6 +139,7 @@ export interface Appointment {
   completedAt?: string;
   cancelledAt?: string;
   noShowAt?: string;
+  createdByUid?: string;
   createdAt: string;
   updatedAt: string;
   activityLog?: ActivityLogEntry[];
@@ -145,6 +148,8 @@ export interface Appointment {
 export interface AgencySettings {
   id?: string;
   agencyId?: string;
+  ownerUid?: string;
+  status?: 'Active' | 'Suspended';
   agencyName: string;
   tagline: string;
   registrationNumber: string;
@@ -169,7 +174,55 @@ export interface UserSession {
   name: string;
   role: UserRole;
   staffId?: string;
+  emailVerified?: boolean;
+  status?: 'Active' | 'Inactive';
   expiresAt: number; // timestamp in ms
   createdAt: number;
 }
 
+export interface AgencyMembership {
+  userId: string;
+  agencyId: string;
+  agencyName: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  staffId?: string;
+  invitationId?: string;
+  status: 'Active' | 'Inactive';
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface EmployeeInvitation {
+  id: string;
+  agencyId: string;
+  agencyName: string;
+  email: string;
+  name: string;
+  role: 'ADMIN' | 'STAFF';
+  staffId?: string;
+  staffType?: StaffType;
+  phone?: string;
+  shift?: string;
+  status: 'Pending' | 'Accepted' | 'Revoked';
+  invitedByUid: string;
+  invitedByName: string;
+  acceptedByUid?: string;
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StaffLeaveRecord {
+  id: string;
+  agencyId: string;
+  staffId: string;
+  staffName?: string;
+  date: string;
+  reason?: string;
+  status: 'Approved' | 'Cancelled';
+  createdByUid?: string;
+  createdAt: string;
+  updatedAt: string;
+}

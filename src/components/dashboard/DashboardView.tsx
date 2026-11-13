@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Appointment, Patient, StaffMember, ServiceItem } from '../../types';
+import { Appointment, Patient, StaffMember, ServiceItem, AgencySettings } from '../../types';
+import { getTodayDateStr, getDisplayTodayLabel } from '../../services/validation';
 import { 
   Calendar, 
   Clock, 
@@ -23,6 +24,7 @@ interface DashboardViewProps {
   patients: Patient[];
   staff: StaffMember[];
   services: ServiceItem[];
+  agencySettings?: AgencySettings;
   onOpenCreateAppointment: () => void;
   onOpenAddPatient: () => void;
   onOpenAddStaff: () => void;
@@ -35,13 +37,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   patients,
   staff,
   services,
+  agencySettings,
   onOpenCreateAppointment,
   onOpenAddPatient,
   onOpenAddStaff,
   onSelectAppointment,
   onNavigate,
 }) => {
-  const TODAY_STR = '2026-11-11';
+  const TODAY_STR = getTodayDateStr();
+  const [y, m, d] = TODAY_STR.split('-').map(Number);
+  const tomorrowDate = new Date(Date.UTC(y, m - 1, d + 1));
+  const tomorrowLabel = tomorrowDate.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  });
   const [timelineFilter, setTimelineFilter] = useState<'all' | 'morning' | 'afternoon' | 'evening'>('all');
 
   // Metrics
@@ -95,15 +105,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-5 bg-white border border-neutral-200 rounded-xl shadow-xs">
         <div>
           <div className="flex items-center gap-2 text-xs font-medium text-teal-800">
-            <span>Bengaluru Central Agency Hub</span>
+            <span>{agencySettings?.agencyName || 'CareSaathi Operations Hub'}</span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums">Wednesday, 11 November 2026</span>
+            <span className="font-mono tabular-nums">{getDisplayTodayLabel()}</span>
           </div>
           <h1 className="text-xl md:text-2xl font-bold text-neutral-900 mt-1 tracking-tight">
             Homecare Operations Overview
           </h1>
           <p className="text-xs text-neutral-500 mt-1">
-            Real-time dispatch, patient care schedules, and caregiver availability across Bengaluru.
+            Real-time dispatch, patient care schedules, and caregiver availability {agencySettings?.city ? `across ${agencySettings.city}` : 'across your service zones'}.
           </p>
         </div>
 
@@ -229,7 +239,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 Today's Homecare Schedule
               </h2>
               <div className="text-xs text-neutral-500 mt-0.5">
-                {todayAppointments.length} visits scheduled for Bengaluru home patients
+                {todayAppointments.length} visits scheduled for home care today
               </div>
             </div>
 
@@ -461,7 +471,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <h2 className="text-sm font-bold text-neutral-900 tracking-tight">
                 Upcoming Home Visits (Tomorrow)
               </h2>
-              <span className="text-xs font-mono tabular-nums text-neutral-500">Nov 12</span>
+              <span className="text-xs font-mono tabular-nums text-neutral-500">{tomorrowLabel}</span>
             </div>
 
             <div className="space-y-2 text-xs">

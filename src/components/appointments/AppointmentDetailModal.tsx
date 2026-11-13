@@ -1,18 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { Appointment, StaffMember, AppointmentStatus, ActivityLogEntry } from '../../types';
-import { 
-  X, 
-  Calendar, 
-  Clock, 
-  MapPin, 
-  User, 
-  Phone, 
-  Stethoscope, 
-  AlertCircle, 
-  CheckCircle2, 
-  Repeat, 
-  ShieldAlert,
-  HeartPulse,
+import {
+  X,
+  Calendar,
+  Clock,
+  MapPin,
+  Phone,
+  Stethoscope,
+  AlertCircle,
+  Repeat,
   FileText,
   UserCheck,
   Printer,
@@ -22,16 +18,19 @@ import {
   Send,
   AlertTriangle,
   PlusCircle,
-  ArrowUpDown
+  ArrowUpDown,
 } from 'lucide-react';
-import { storageService, getCurrentActorDescription } from '../../services/storageService';
+import { checkAppointmentConflict } from '../../services/storageService';
 
 interface AppointmentDetailModalProps {
   appointment: Appointment | null;
+  appointments: Appointment[];
+  events?: ActivityLogEntry[];
   staffList: StaffMember[];
   onClose: () => void;
-  onUpdateStatus: (id: string, status: AppointmentStatus, additional?: Partial<Appointment>) => void;
-  onAssignCaregiver: (appointmentId: string, caregiver: StaffMember | null) => void;
+  onUpdateStatus: (id: string, status: AppointmentStatus, additional?: Partial<Appointment>) => Promise<void> | void;
+  onAssignCaregiver: (appointmentId: string, caregiver: StaffMember | null) => Promise<void> | void;
+  onAddNote: (appointment: Appointment, noteText: string) => Promise<void>;
   onOpenInvoice?: (appointment: Appointment) => void;
 }
 
@@ -54,7 +53,7 @@ function formatLogTimestamp(isoStr: string): string {
 
 function getRelativeTime(isoStr: string): string {
   try {
-    const now = new Date('2026-11-11T11:00:00Z').getTime(); // anchored to demo time
+    const now = Date.now();
     const then = new Date(isoStr).getTime();
     if (isNaN(then)) return '';
     const diffSecs = Math.floor((now - then) / 1000);
@@ -70,38 +69,38 @@ function getRelativeTime(isoStr: string): string {
 
 export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
   appointment,
+  appointments,
+  events,
   staffList,
   onClose,
   onUpdateStatus,
   onAssignCaregiver,
+  onAddNote,
   onOpenInvoice,
 }) => {
-  if (!appointment) return null;
-
   const [activeTab, setActiveTab] = useState<'details' | 'activity'>('details');
-  const [selectedCaregiverId, setSelectedCaregiverId] = useState(appointment.caregiverId || '');
-  const [selectedStatus, setSelectedStatus] = useState<AppointmentStatus>(appointment.status);
-  const [visitNotes, setVisitNotes] = useState(appointment.visitNotes || '');
-  const [showVitalsForm, setShowVitalsForm] = useState(false);
-  const [bp, setBp] = useState(appointment.clinicalVitals?.bloodPressure || '');
-  const [pulse, setPulse] = useState(appointment.clinicalVitals?.pulse?.toString() || '');
-  const [spo2, setSpo2] = useState(appointment.clinicalVitals?.spo2?.toString() || '');
-  const [sugar, setSugar] = useState(appointment.clinicalVitals?.bloodSugar?.toString() || '');
-  const [temp, setTemp] = useState(appointment.clinicalVitals?.temperature || '');
+  const [selectedCaregiverId, setSelectedCaregiverId] = useState(appointment?.caregiverId || '');
+  const [selectedStatus, setSelectedStatus] = useState<AppointmentStatus>(appointment?.status || 'Scheduled');
+  const [visitNotes, setVisitNotes] = useState(appointment?.visitNotes || '');
   const [conflictWarning, setConflictWarning] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   // Activity Log State
-  const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>(appointment.activityLog || []);
   const [noteInput, setNoteInput] = useState('');
+  const [postingNote, setPostingNote] = useState(false);
   const [sortDescending, setSortDescending] = useState(true);
 
-  // Sync state if appointment prop updates
   useEffect(() => {
+    if (!appointment) return;
     setSelectedCaregiverId(appointment.caregiverId || '');
     setSelectedStatus(appointment.status);
     setVisitNotes(appointment.visitNotes || '');
-    setActivityLogs(appointment.activityLog || []);
+    setConflictWarning(null);
   }, [appointment]);
+
+  if (!appointment) return null;
+
+  const activityLogs = events && events.length > 0 ? events : appointment.activityLog || [];
 
   const statuses: AppointmentStatus[] = [
     'Scheduled',
@@ -117,7 +116,9 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
     setSelectedCaregiverId(newId);
 
     if (newId) {
-      const conflict = storageService.checkCaregiverConflict(
+      const conflict = checkAppointmentConflict(
+        appointments,
+        staffList,
         newId,
         appointment.date,
         appointment.startTime,
@@ -134,10 +135,11 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
     }
   };
 
-  const handleSave = () => {
-    // Prevent overlapping appointments when a caregiver is selected
-    if (selectedCaregiverId && selectedCaregiverId !== appointment.caregiverId) {
-      const conflict = storageService.checkCaregiverConflict(
+  const handleSave = async () => {
+    if (selectedCaregiverId && selectedCaregiverId !== (appointment.caregiverId || '')) {
+      const conflict = checkAppointmentConflict(
+        appointments,
+        staffList,
         selectedCaregiverId,
         appointment.date,
         appointment.startTime,
@@ -145,54 +147,51 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
         appointment.id
       );
       if (conflict.hasConflict) {
-        setConflictWarning(conflict.reason || 'Caregiver has an overlapping appointment. Please select an available staff member or unassign.');
+        setConflictWarning(
+          conflict.reason ||
+            'Caregiver has an overlapping appointment. Please select an available staff member or unassign.'
+        );
         return;
       }
     }
 
-    // Save caregiver assignment if changed
-    if (selectedCaregiverId !== appointment.caregiverId) {
-      const caregiver = staffList.find((s) => s.id === selectedCaregiverId) || null;
-      onAssignCaregiver(appointment.id, caregiver);
+    setSaving(true);
+    try {
+      if (selectedCaregiverId !== (appointment.caregiverId || '')) {
+        const caregiver = staffList.find((s) => s.id === selectedCaregiverId) || null;
+        await onAssignCaregiver(appointment.id, caregiver);
+      }
+
+      const additional: Partial<Appointment> = { visitNotes };
+      const nowIso = new Date().toISOString();
+      if (selectedStatus === 'In Progress' && !appointment.startedAt) additional.startedAt = nowIso;
+      if (selectedStatus === 'Completed' && !appointment.completedAt) additional.completedAt = nowIso;
+      if (selectedStatus === 'Cancelled' && !appointment.cancelledAt) additional.cancelledAt = nowIso;
+      if (selectedStatus === 'No-show' && !appointment.noShowAt) additional.noShowAt = nowIso;
+
+      await onUpdateStatus(appointment.id, selectedStatus, additional);
+      onClose();
+    } catch (err) {
+      setConflictWarning(err instanceof Error ? err.message : 'Failed to save appointment updates.');
+    } finally {
+      setSaving(false);
     }
-
-    // Save status and vitals
-    const clinicalVitals = (bp || pulse || spo2 || sugar || temp) ? {
-      bloodPressure: bp || undefined,
-      pulse: pulse ? Number(pulse) : undefined,
-      spo2: spo2 ? Number(spo2) : undefined,
-      bloodSugar: sugar ? Number(sugar) : undefined,
-      temperature: temp || undefined,
-    } : appointment.clinicalVitals;
-
-    onUpdateStatus(appointment.id, selectedStatus, {
-      visitNotes,
-      clinicalVitals,
-    });
-
-    onClose();
   };
 
-  const handleAddNote = (e: React.FormEvent) => {
+  const handleAddNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!noteInput.trim()) return;
-
-    storageService.addActivityNote(appointment.id, noteInput.trim());
-    const actor = getCurrentActorDescription();
-    const newEntry: ActivityLogEntry = {
-      id: `act-${Date.now()}-note`,
-      timestamp: new Date().toISOString(),
-      type: 'NOTE_ADDED',
-      action: 'Operational dispatch note added',
-      actor,
-      details: noteInput.trim(),
-    };
-
-    setActivityLogs([newEntry, ...activityLogs]);
-    setNoteInput('');
+    setPostingNote(true);
+    try {
+      await onAddNote(appointment, noteInput.trim());
+      setNoteInput('');
+    } catch (err) {
+      setConflictWarning(err instanceof Error ? err.message : 'Failed to post note.');
+    } finally {
+      setPostingNote(false);
+    }
   };
 
-  // Sort logs
   const sortedLogs = [...activityLogs].sort((a, b) => {
     const tA = new Date(a.timestamp).getTime();
     const tB = new Date(b.timestamp).getTime();
@@ -207,12 +206,10 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
         return { label: 'Staff Assignment', color: 'bg-teal-50 text-teal-800 border-teal-200', icon: UserCheck };
       case 'CREATED':
         return { label: 'Booking Created', color: 'bg-emerald-50 text-emerald-800 border-emerald-200', icon: PlusCircle };
-      case 'VITALS_LOGGED':
-        return { label: 'Vitals Recorded', color: 'bg-purple-50 text-purple-800 border-purple-200', icon: HeartPulse };
       case 'ISSUE_REPORTED':
         return { label: 'Issue Alert', color: 'bg-rose-50 text-rose-800 border-rose-200', icon: AlertTriangle };
       case 'NOTE_ADDED':
-        return { label: 'Dispatch Note', color: 'bg-neutral-100 text-neutral-800 border-neutral-200', icon: MessageSquare };
+        return { label: 'Operational Note', color: 'bg-neutral-100 text-neutral-800 border-neutral-200', icon: MessageSquare };
       default:
         return { label: 'System Action', color: 'bg-neutral-100 text-neutral-700 border-neutral-200', icon: Clock };
     }
@@ -230,9 +227,7 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
               </span>
               <span className="text-xs text-neutral-400 font-mono">#{appointment.id}</span>
             </div>
-            <h2 className="text-lg font-bold text-neutral-900 mt-0.5">
-              {appointment.patientName}
-            </h2>
+            <h2 className="text-lg font-bold text-neutral-900 mt-0.5">{appointment.patientName}</h2>
           </div>
           <div className="flex items-center gap-2">
             {onOpenInvoice && (
@@ -240,7 +235,7 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
                 type="button"
                 onClick={() => onOpenInvoice(appointment)}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition-colors"
-                title="Generate printable PDF tax invoice"
+                title="Generate printable PDF invoice"
               >
                 <Printer className="w-3.5 h-3.5 text-teal-800" />
                 <span>Export to PDF</span>
@@ -268,7 +263,7 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>Visit Details & Care</span>
+            <span>Visit Details & Assignment</span>
           </button>
 
           <button
@@ -282,9 +277,11 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
           >
             <History className="w-3.5 h-3.5" />
             <span>Activity Log</span>
-            <span className={`ml-1 px-1.5 py-0.2 text-[10px] rounded-full font-mono tabular-nums ${
-              activeTab === 'activity' ? 'bg-teal-800 text-white' : 'bg-neutral-200 text-neutral-700'
-            }`}>
+            <span
+              className={`ml-1 px-1.5 py-0.2 text-[10px] rounded-full font-mono tabular-nums ${
+                activeTab === 'activity' ? 'bg-teal-800 text-white' : 'bg-neutral-200 text-neutral-700'
+              }`}
+            >
               {activityLogs.length}
             </span>
           </button>
@@ -314,9 +311,7 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
                   <Stethoscope className="w-4 h-4 text-teal-800 mt-0.5 shrink-0" />
                   <div>
                     <div className="text-[11px] text-neutral-500">Service Required</div>
-                    <div className="font-semibold text-neutral-900">
-                      {appointment.serviceName}
-                    </div>
+                    <div className="font-semibold text-neutral-900">{appointment.serviceName}</div>
                     {appointment.isRecurring && (
                       <div className="flex items-center gap-1 text-[11px] text-teal-800 font-medium">
                         <Repeat className="w-3 h-3" />
@@ -330,9 +325,7 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
                   <MapPin className="w-4 h-4 text-neutral-500 mt-0.5 shrink-0" />
                   <div>
                     <div className="text-[11px] text-neutral-500">Home Visit Address</div>
-                    <div className="text-neutral-800 font-medium">
-                      {appointment.patientAddress}
-                    </div>
+                    <div className="text-neutral-800 font-medium">{appointment.patientAddress}</div>
                     <div className="text-[11px] text-neutral-500 flex items-center gap-2 mt-0.5">
                       <Phone className="w-3 h-3 text-neutral-400" />
                       <span>Contact: {appointment.patientPhone}</span>
@@ -343,8 +336,8 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
 
               {/* Conflict Warning Alert */}
               {conflictWarning && (
-                <div className="flex items-start gap-2 p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 text-xs">
-                  <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2 p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-900 text-xs">
+                  <AlertCircle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
                   <div>
                     <div className="font-semibold">Scheduling Conflict Detected</div>
                     <div>{conflictWarning}</div>
@@ -355,32 +348,28 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
               {/* Caregiver Assignment Dropdown */}
               <div className="space-y-1.5">
                 <label className="font-semibold text-neutral-800 flex items-center justify-between">
-                  <span>Assigned Caregiver / Nurse</span>
+                  <span>Assigned Caregiver / Staff</span>
                   <span className="text-[11px] text-neutral-500 font-normal">
                     {selectedCaregiverId ? 'Staff Assigned' : 'Unassigned'}
                   </span>
                 </label>
-                <div className="flex items-center gap-2">
-                  <select
-                    value={selectedCaregiverId}
-                    onChange={handleCaregiverChange}
-                    className="w-full px-3 py-2 text-xs border border-neutral-300 rounded-lg bg-white focus:outline-hidden focus:ring-1 focus:ring-teal-700"
-                  >
-                    <option value="">-- Unassigned (Save to Queue) --</option>
-                    {staffList.map((s) => (
-                      <option key={s.id} value={s.id} disabled={s.status === 'Inactive'}>
-                        {s.name} ({s.type} - {s.shift.split(' ')[0]}) {s.status === 'On Leave' ? '[ON LEAVE]' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <select
+                  value={selectedCaregiverId}
+                  onChange={handleCaregiverChange}
+                  className="w-full px-3 py-2 text-xs border border-neutral-300 rounded-lg bg-white focus:outline-hidden focus:ring-1 focus:ring-teal-700"
+                >
+                  <option value="">-- Unassigned (Save to Queue) --</option>
+                  {staffList.map((s) => (
+                    <option key={s.id} value={s.id} disabled={s.status === 'Inactive'}>
+                      {s.name} ({s.type} - {s.shift.split(' ')[0]}) {s.status === 'On Leave' ? '[ON LEAVE]' : ''}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               {/* Status Selector */}
               <div className="space-y-1.5">
-                <label className="font-semibold text-neutral-800">
-                  Visit Status
-                </label>
+                <label className="font-semibold text-neutral-800">Visit Status</label>
                 <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                   {statuses.map((st) => (
                     <button
@@ -399,120 +388,39 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
                 </div>
               </div>
 
-              {/* Clinical Instructions / Notes */}
+              {/* Scheduling & Access Notes */}
               {appointment.notes && (
                 <div className="space-y-1">
-                  <label className="font-semibold text-neutral-800">
-                    Care Instructions & Clinical Notes
-                  </label>
+                  <label className="font-semibold text-neutral-800">Scheduling & Access Notes</label>
                   <div className="p-3 bg-neutral-50 border border-neutral-200 rounded-lg text-neutral-700 text-xs">
                     {appointment.notes}
                   </div>
                 </div>
               )}
 
-              {/* Vitals & Visit Sign-off */}
-              <div className="space-y-2 border-t border-neutral-100 pt-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-neutral-800 flex items-center gap-1.5">
-                    <HeartPulse className="w-3.5 h-3.5 text-teal-800" />
-                    <span>Clinical Vitals & Visit Notes</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowVitalsForm(!showVitalsForm)}
-                    className="text-xs text-teal-800 hover:underline font-medium"
-                  >
-                    {showVitalsForm ? 'Hide Vitals Entry' : 'Edit / Record Vitals'}
-                  </button>
+              {/* Reported Issue if any */}
+              {appointment.reportedIssue && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 space-y-1">
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Reported Field Issue</span>
+                  </div>
+                  <div className="text-xs">{appointment.reportedIssue}</div>
                 </div>
+              )}
 
-                {!showVitalsForm && appointment.clinicalVitals && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 bg-emerald-50/50 border border-emerald-100 rounded-lg text-xs">
-                    <div>
-                      <div className="text-[10px] text-neutral-500">BP</div>
-                      <div className="font-mono font-bold text-neutral-900 tabular-nums">
-                        {appointment.clinicalVitals.bloodPressure || '—'}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-neutral-500">Pulse</div>
-                      <div className="font-mono font-bold text-neutral-900 tabular-nums">
-                        {appointment.clinicalVitals.pulse ? `${appointment.clinicalVitals.pulse} bpm` : '—'}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-neutral-500">SpO2</div>
-                      <div className="font-mono font-bold text-neutral-900 tabular-nums">
-                        {appointment.clinicalVitals.spo2 ? `${appointment.clinicalVitals.spo2}%` : '—'}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-neutral-500">Blood Sugar</div>
-                      <div className="font-mono font-bold text-neutral-900 tabular-nums">
-                        {appointment.clinicalVitals.bloodSugar ? `${appointment.clinicalVitals.bloodSugar} mg/dL` : '—'}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {showVitalsForm && (
-                  <div className="space-y-3 p-3 bg-neutral-50 border border-neutral-200 rounded-lg">
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      <div>
-                        <label className="text-[10px] font-medium text-neutral-600">Blood Pressure</label>
-                        <input
-                          type="text"
-                          placeholder="e.g. 120/80"
-                          value={bp}
-                          onChange={(e) => setBp(e.target.value)}
-                          className="w-full mt-0.5 px-2 py-1.5 border border-neutral-300 rounded bg-white text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[10px] font-medium text-neutral-600">Pulse (bpm)</label>
-                        <input
-                          type="number"
-                          placeholder="72"
-                          value={pulse}
-                          onChange={(e) => setPulse(e.target.value)}
-                          className="w-full mt-0.5 px-2 py-1.5 border border-neutral-300 rounded bg-white text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[10px] font-medium text-neutral-600">SpO2 (%)</label>
-                        <input
-                          type="number"
-                          placeholder="98"
-                          value={spo2}
-                          onChange={(e) => setSpo2(e.target.value)}
-                          className="w-full mt-0.5 px-2 py-1.5 border border-neutral-300 rounded bg-white text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[10px] font-medium text-neutral-600">Random Sugar (mg/dL)</label>
-                        <input
-                          type="number"
-                          placeholder="130"
-                          value={sugar}
-                          onChange={(e) => setSugar(e.target.value)}
-                          className="w-full mt-0.5 px-2 py-1.5 border border-neutral-300 rounded bg-white text-xs"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] font-medium text-neutral-600">Visit Clinical Summary / Field Notes</label>
-                      <textarea
-                        rows={2}
-                        placeholder="Enter observation notes, dressings performed, medication given..."
-                        value={visitNotes}
-                        onChange={(e) => setVisitNotes(e.target.value)}
-                        className="w-full mt-0.5 px-2.5 py-1.5 border border-neutral-300 rounded bg-white text-xs"
-                      />
-                    </div>
-                  </div>
-                )}
+              {/* Operational Visit Sign-off Notes */}
+              <div className="space-y-1.5 border-t border-neutral-100 pt-3">
+                <label className="font-semibold text-neutral-800 block">
+                  Operational Visit Summary Note
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder="Enter visit completion summary or operational handoff notes..."
+                  value={visitNotes}
+                  onChange={(e) => setVisitNotes(e.target.value)}
+                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg bg-white text-xs focus:outline-hidden focus:ring-1 focus:ring-teal-700"
+                />
               </div>
             </div>
           )}
@@ -525,25 +433,25 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
                 <div className="flex items-center justify-between">
                   <label className="font-semibold text-neutral-800 flex items-center gap-1.5">
                     <MessageSquare className="w-3.5 h-3.5 text-teal-800" />
-                    <span>Log Operational or Clinical Note</span>
+                    <span>Log Operational Note</span>
                   </label>
-                  <span className="text-[10px] text-neutral-400">Recorded with timestamp and author</span>
+                  <span className="text-[10px] text-neutral-400">Recorded in Firestore with timestamp & user</span>
                 </div>
                 <div className="flex gap-2">
                   <input
                     type="text"
                     value={noteInput}
                     onChange={(e) => setNoteInput(e.target.value)}
-                    placeholder="e.g. Caregiver called patient family, traffic delay of 10m communicated..."
+                    placeholder="e.g. Coordinator confirmed arrival window with family member..."
                     className="flex-1 px-3 py-1.5 text-xs border border-neutral-300 rounded-md bg-white focus:outline-hidden focus:ring-1 focus:ring-teal-700"
                   />
                   <button
                     type="submit"
-                    disabled={!noteInput.trim()}
-                    className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 disabled:opacity-50 rounded-md shadow-xs transition-colors shrink-0"
+                    disabled={!noteInput.trim() || postingNote}
+                    className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 disabled:opacity-50 rounded-md shadow-xs transition-colors shrink-0 cursor-pointer"
                   >
                     <Send className="w-3 h-3" />
-                    <span>Post</span>
+                    <span>{postingNote ? 'Posting...' : 'Post'}</span>
                   </button>
                 </div>
               </form>
@@ -556,7 +464,7 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setSortDescending(!sortDescending)}
-                  className="flex items-center gap-1 text-[11px] text-neutral-500 hover:text-neutral-900 transition-colors"
+                  className="flex items-center gap-1 text-[11px] text-neutral-500 hover:text-neutral-900 transition-colors cursor-pointer"
                 >
                   <ArrowUpDown className="w-3 h-3" />
                   <span>{sortDescending ? 'Newest First' : 'Oldest First'}</span>
@@ -576,13 +484,13 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
 
                     return (
                       <div key={entry.id} className="relative group">
-                        {/* Timeline Bullet Node */}
                         <div className="absolute -left-[27px] top-1 w-3.5 h-3.5 rounded-full bg-white border-2 border-teal-800 ring-2 ring-white" />
 
                         <div className="p-3 bg-neutral-50/80 hover:bg-neutral-50 border border-neutral-200 rounded-lg transition-colors space-y-1.5">
-                          {/* Top Row: Action Tag & Timestamp */}
                           <div className="flex flex-wrap items-center justify-between gap-1">
-                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded border ${badge.color}`}>
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded border ${badge.color}`}
+                            >
                               <Icon className="w-3 h-3" />
                               <span>{badge.label}</span>
                             </span>
@@ -591,18 +499,16 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
                               {getRelativeTime(entry.timestamp) && (
                                 <>
                                   <span aria-hidden="true">·</span>
-                                  <span className="text-neutral-500 font-sans font-medium">{getRelativeTime(entry.timestamp)}</span>
+                                  <span className="text-neutral-500 font-sans font-medium">
+                                    {getRelativeTime(entry.timestamp)}
+                                  </span>
                                 </>
                               )}
                             </div>
                           </div>
 
-                          {/* Action Headline */}
-                          <div className="font-bold text-neutral-900 text-xs">
-                            {entry.action}
-                          </div>
+                          <div className="font-bold text-neutral-900 text-xs">{entry.action}</div>
 
-                          {/* Values Diff (if available) */}
                           {(entry.previousValue || entry.newValue) && (
                             <div className="flex items-center gap-1.5 text-[11px] text-neutral-600 bg-white p-1.5 rounded border border-neutral-200/60 font-mono">
                               <span className="text-neutral-400">{entry.previousValue || 'None'}</span>
@@ -611,14 +517,12 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
                             </div>
                           )}
 
-                          {/* Details or Observation Notes */}
                           {entry.details && (
                             <p className="text-[11px] text-neutral-600 leading-relaxed bg-white p-2 rounded border border-neutral-200/50">
                               {entry.details}
                             </p>
                           )}
 
-                          {/* Actor Stamp */}
                           <div className="text-[10px] text-neutral-500 pt-0.5 flex items-center gap-1">
                             <span>Recorded by:</span>
                             <span className="font-medium text-neutral-800">{entry.actor}</span>
@@ -656,10 +560,11 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
             )}
             <button
               type="button"
+              disabled={saving}
               onClick={handleSave}
-              className="px-4 py-2 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-lg shadow-xs transition-colors"
+              className="px-4 py-2 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 disabled:opacity-60 rounded-lg shadow-xs transition-colors cursor-pointer"
             >
-              Save Updates
+              {saving ? 'Saving...' : 'Save Updates'}
             </button>
           </div>
         </div>

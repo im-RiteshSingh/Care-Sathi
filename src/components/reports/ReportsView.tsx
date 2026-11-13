@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Appointment, StaffMember, ServiceItem, Patient } from '../../types';
+import { getTodayDateStr, getDisplayTodayLabel } from '../../services/validation';
 import { 
   BarChart3, 
   Calendar, 
@@ -30,12 +31,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [timeRange, setTimeRange] = useState<'all' | 'this_week' | 'today'>('all');
 
   const filteredAppointments = useMemo(() => {
-    const TODAY_STR = '2026-11-11';
+    const TODAY_STR = getTodayDateStr();
     if (timeRange === 'today') {
       return appointments.filter((a) => a.date === TODAY_STR);
     }
     if (timeRange === 'this_week') {
-      return appointments.filter((a) => a.date >= '2026-11-09' && a.date <= '2026-11-15');
+      const [y, m, d] = TODAY_STR.split('-').map(Number);
+      const curr = new Date(Date.UTC(y, m - 1, d));
+      const dayOfWeek = curr.getUTCDay();
+      const diffToMon = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+      const monday = new Date(Date.UTC(y, m - 1, d + diffToMon));
+      const sunday = new Date(Date.UTC(monday.getUTCFullYear(), monday.getUTCMonth(), monday.getUTCDate() + 6));
+      const monStr = monday.toISOString().split('T')[0];
+      const sunStr = sunday.toISOString().split('T')[0];
+      return appointments.filter((a) => a.date >= monStr && a.date <= sunStr);
     }
     return appointments;
   }, [appointments, timeRange]);
@@ -134,7 +143,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 timeRange === 'today' ? 'bg-white text-neutral-900 shadow-xs' : 'text-neutral-600 hover:text-neutral-900'
               }`}
             >
-              Today (Nov 11)
+              Today ({getDisplayTodayLabel()})
             </button>
             <button
               type="button"

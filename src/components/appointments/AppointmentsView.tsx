@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Appointment, StaffMember, ServiceItem, AppointmentStatus } from '../../types';
-import { storageService, calculateEndTime } from '../../services/storageService';
+import { checkAppointmentConflict, calculateEndTime, getTodayDateStr, getDisplayTodayLabel } from '../../services/storageService';
 import { 
   Calendar as CalendarIcon, 
   Clock, 
@@ -37,11 +37,18 @@ interface AppointmentsViewProps {
   services: ServiceItem[];
   onOpenCreateAppointment: () => void;
   onSelectAppointment: (apt: Appointment) => void;
-  onQuickAssignCaregiver: (aptId: string, staff: StaffMember | null) => void;
+  onQuickAssignCaregiver: (aptId: string, staff: StaffMember | null) => Promise<void> | void;
+  onRescheduleAppointment: (aptId: string, date: string, startTime: string, durationMinutes: number) => Promise<void>;
+  onCancelAppointment: (apt: Appointment, reason: string) => Promise<void>;
   onOpenInvoice?: (apt: Appointment) => void;
 }
 
 export type CalendarViewMode = 'day' | 'week' | 'month' | 'caregivers' | 'list';
+
+function parseUtcDateStr(dateStr: string): Date {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1));
+}
 
 export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
   appointments,
@@ -50,15 +57,19 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
   onOpenCreateAppointment,
   onSelectAppointment,
   onQuickAssignCaregiver,
+  onRescheduleAppointment,
+  onCancelAppointment,
   onOpenInvoice,
 }) => {
+  const todayStr = getTodayDateStr();
   const [viewMode, setViewMode] = useState<CalendarViewMode>('week');
-  const [currentDateStr, setCurrentDateStr] = useState<string>('2026-11-11');
+  const [currentDateStr, setCurrentDateStr] = useState<string>(() => getTodayDateStr());
   const [searchQuery, setSearchQuery] = useState('');
   const [caregiverFilter, setCaregiverFilter] = useState('');
   const [serviceFilter, setServiceFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [showUnassignedDrawer, setShowUnassignedDrawer] = useState(true);
+  const [submittingAction, setSubmittingAction] = useState(false);
 
   // Quick Action Modal States
   const [rescheduleApt, setRescheduleApt] = useState<Appointment | null>(null);
@@ -74,6 +85,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
 
   const [cancelApt, setCancelApt] = useState<Appointment | null>(null);
   const [cancelReason, setCancelReason] = useState('');
+  const [cancelError, setCancelError] = useState<string | null>(null);
 
   // Status visual styles
   const getStatusBadge = (status: AppointmentStatus) => {
@@ -156,97 +168,95 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
     return appointments.filter((a) => !a.caregiverId && a.status !== 'Cancelled');
   }, [appointments]);
 
-  // Date Navigation handlers
+  // Date Navigation handlers (UTC-safe)
   const handlePrev = () => {
-    const d = new Date(currentDateStr);
+    const d = parseUtcDateStr(currentDateStr);
     if (viewMode === 'day' || viewMode === 'caregivers') {
-      d.setDate(d.getDate() - 1);
+      d.setUTCDate(d.getUTCDate() - 1);
     } else if (viewMode === 'week') {
-      d.setDate(d.getDate() - 7);
+      d.setUTCDate(d.getUTCDate() - 7);
     } else if (viewMode === 'month') {
-      d.setMonth(d.getMonth() - 1);
+      d.setUTCMonth(d.getUTCMonth() - 1);
     }
     setCurrentDateStr(d.toISOString().split('T')[0]);
   };
 
   const handleNext = () => {
-    const d = new Date(currentDateStr);
+    const d = parseUtcDateStr(currentDateStr);
     if (viewMode === 'day' || viewMode === 'caregivers') {
-      d.setDate(d.getDate() + 1);
+      d.setUTCDate(d.getUTCDate() + 1);
     } else if (viewMode === 'week') {
-      d.setDate(d.getDate() + 7);
+      d.setUTCDate(d.getUTCDate() + 7);
     } else if (viewMode === 'month') {
-      d.setMonth(d.getMonth() + 1);
+      d.setUTCMonth(d.getUTCMonth() + 1);
     }
     setCurrentDateStr(d.toISOString().split('T')[0]);
   };
 
   const handleToday = () => {
-    setCurrentDateStr('2026-11-11');
+    setCurrentDateStr(getTodayDateStr());
   };
 
   // Helper: Get days of current week (Monday to Sunday)
   const currentWeekDays = useMemo(() => {
-    const current = new Date(currentDateStr);
-    const day = current.getDay();
-    const diffToMonday = current.getDate() - day + (day === 0 ? -6 : 1);
-    const monday = new Date(current);
-    monday.setDate(diffToMonday);
+    const current = parseUtcDateStr(currentDateStr);
+    const day = current.getUTCDay();
+    const diffToMonday = current.getUTCDate() - day + (day === 0 ? -6 : 1);
+    const monday = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), diffToMonday));
 
     const week: { dateStr: string; dayName: string; dayNumber: number; isToday: boolean }[] = [];
     for (let i = 0; i < 7; i++) {
-      const d = new Date(monday);
-      d.setDate(monday.getDate() + i);
+      const d = new Date(Date.UTC(monday.getUTCFullYear(), monday.getUTCMonth(), monday.getUTCDate() + i));
       const str = d.toISOString().split('T')[0];
       week.push({
         dateStr: str,
-        dayName: d.toLocaleDateString('en-US', { weekday: 'short' }),
-        dayNumber: d.getDate(),
-        isToday: str === '2026-11-11',
+        dayName: d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }),
+        dayNumber: d.getUTCDate(),
+        isToday: str === todayStr,
       });
     }
     return week;
-  }, [currentDateStr]);
+  }, [currentDateStr, todayStr]);
 
   // Month grid days
   const monthDays = useMemo(() => {
-    const current = new Date(currentDateStr);
-    const year = current.getFullYear();
-    const month = current.getMonth();
-    const firstDay = new Date(year, month, 1);
-    const lastDay = new Date(year, month + 1, 0);
+    const current = parseUtcDateStr(currentDateStr);
+    const year = current.getUTCFullYear();
+    const month = current.getUTCMonth();
+    const firstDay = new Date(Date.UTC(year, month, 1));
+    const lastDay = new Date(Date.UTC(year, month + 1, 0));
 
-    const startOffset = (firstDay.getDay() + 6) % 7;
-    const totalDays = lastDay.getDate();
+    const startOffset = (firstDay.getUTCDay() + 6) % 7;
+    const totalDays = lastDay.getUTCDate();
 
     const days: { dateStr: string; dayNumber: number; isCurrentMonth: boolean; isToday: boolean }[] = [];
 
     // Prev month padding
     for (let i = startOffset - 1; i >= 0; i--) {
-      const d = new Date(year, month, -i);
+      const d = new Date(Date.UTC(year, month, -i));
       const str = d.toISOString().split('T')[0];
       days.push({
         dateStr: str,
-        dayNumber: d.getDate(),
+        dayNumber: d.getUTCDate(),
         isCurrentMonth: false,
-        isToday: str === '2026-11-11',
+        isToday: str === todayStr,
       });
     }
 
     // Current month days
     for (let i = 1; i <= totalDays; i++) {
-      const d = new Date(year, month, i);
+      const d = new Date(Date.UTC(year, month, i));
       const str = d.toISOString().split('T')[0];
       days.push({
         dateStr: str,
         dayNumber: i,
         isCurrentMonth: true,
-        isToday: str === '2026-11-11',
+        isToday: str === todayStr,
       });
     }
 
     return days;
-  }, [currentDateStr]);
+  }, [currentDateStr, todayStr]);
 
   // Quick Action Handlers
   const handleOpenReschedule = (apt: Appointment, e?: React.MouseEvent) => {
@@ -270,20 +280,24 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
     if (e) e.stopPropagation();
     setCancelApt(apt);
     setCancelReason('');
+    setCancelError(null);
   };
 
-  // Submit Reschedule with overlap prevention
-  const handleConfirmReschedule = (e: React.FormEvent) => {
+  // Submit Reschedule with server-side overlap prevention
+  const handleConfirmReschedule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rescheduleApt) return;
 
     if (rescheduleApt.caregiverId) {
-      const conflict = storageService.checkCaregiverConflict(
+      const conflict = checkAppointmentConflict(
+        appointments,
+        staffList,
         rescheduleApt.caregiverId,
         rescheduleDate,
         rescheduleTime,
         rescheduleDuration,
-        rescheduleApt.id
+        rescheduleApt.id,
+        rescheduleApt.patientId
       );
       if (conflict.hasConflict) {
         setRescheduleConflict(conflict.reason || 'Caregiver has a conflict with another scheduled visit at this time.');
@@ -291,62 +305,77 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
       }
     }
 
-    const res = storageService.rescheduleAppointment(
-      rescheduleApt.id,
-      rescheduleDate,
-      rescheduleTime,
-      rescheduleDuration,
-      rescheduleReason
-    );
-
-    if (!res.success) {
-      setRescheduleConflict(res.conflictReason || 'Failed to reschedule.');
-      return;
+    setSubmittingAction(true);
+    try {
+      await onRescheduleAppointment(
+        rescheduleApt.id,
+        rescheduleDate,
+        rescheduleTime,
+        rescheduleDuration
+      );
+      setRescheduleApt(null);
+    } catch (err) {
+      setRescheduleConflict(err instanceof Error ? err.message : 'Failed to reschedule.');
+    } finally {
+      setSubmittingAction(false);
     }
-
-    setRescheduleApt(null);
   };
 
-  // Submit Reassign with overlap prevention
-  const handleConfirmReassign = (e: React.FormEvent) => {
+  // Submit Reassign with server-side overlap prevention
+  const handleConfirmReassign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reassignApt) return;
 
-    if (!selectedNewCaregiverId) {
-      // Unassign
-      onQuickAssignCaregiver(reassignApt.id, null);
+    setSubmittingAction(true);
+    try {
+      if (!selectedNewCaregiverId) {
+        await onQuickAssignCaregiver(reassignApt.id, null);
+        setReassignApt(null);
+        return;
+      }
+
+      const conflict = checkAppointmentConflict(
+        appointments,
+        staffList,
+        selectedNewCaregiverId,
+        reassignApt.date,
+        reassignApt.startTime,
+        reassignApt.durationMinutes,
+        reassignApt.id
+      );
+
+      if (conflict.hasConflict) {
+        setReassignConflict(conflict.reason || 'Caregiver is not available for this appointment slot.');
+        return;
+      }
+
+      const targetStaff = staffList.find((s) => s.id === selectedNewCaregiverId);
+      if (targetStaff) {
+        await onQuickAssignCaregiver(reassignApt.id, targetStaff);
+      }
       setReassignApt(null);
-      return;
+    } catch (err) {
+      setReassignConflict(err instanceof Error ? err.message : 'Failed to reassign caregiver.');
+    } finally {
+      setSubmittingAction(false);
     }
-
-    // Check conflict
-    const conflict = storageService.checkCaregiverConflict(
-      selectedNewCaregiverId,
-      reassignApt.date,
-      reassignApt.startTime,
-      reassignApt.durationMinutes,
-      reassignApt.id
-    );
-
-    if (conflict.hasConflict) {
-      setReassignConflict(conflict.reason || 'Caregiver is not available for this appointment slot.');
-      return;
-    }
-
-    const targetStaff = staffList.find((s) => s.id === selectedNewCaregiverId);
-    if (targetStaff) {
-      onQuickAssignCaregiver(reassignApt.id, targetStaff);
-    }
-    setReassignApt(null);
   };
 
   // Submit Cancel
-  const handleConfirmCancel = (e: React.FormEvent) => {
+  const handleConfirmCancel = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!cancelApt) return;
 
-    storageService.cancelAppointment(cancelApt.id, cancelReason);
-    setCancelApt(null);
+    setSubmittingAction(true);
+    setCancelError(null);
+    try {
+      await onCancelAppointment(cancelApt, cancelReason);
+      setCancelApt(null);
+    } catch (err) {
+      setCancelError(err instanceof Error ? err.message : 'Unable to cancel appointment.');
+    } finally {
+      setSubmittingAction(false);
+    }
   };
 
   return (
@@ -602,7 +631,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
               onClick={handleToday}
               className="px-2.5 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-50 border border-teal-200 rounded-md transition-colors cursor-pointer"
             >
-              Today (Nov 11)
+              Today ({getDisplayTodayLabel()})
             </button>
             <button
               type="button"
@@ -1542,9 +1571,10 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-3.5 py-1.5 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-lg transition-colors cursor-pointer"
+                  disabled={submittingAction}
+                  className="px-3.5 py-1.5 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-lg transition-colors cursor-pointer disabled:opacity-60"
                 >
-                  Confirm Reschedule
+                  {submittingAction ? 'Validating...' : 'Confirm Reschedule'}
                 </button>
               </div>
             </form>
@@ -1617,7 +1647,9 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
 
                   {/* Staff List with real-time conflict badge */}
                   {staffList.map((stf) => {
-                    const conflict = storageService.checkCaregiverConflict(
+                    const conflict = checkAppointmentConflict(
+                      appointments,
+                      staffList,
                       stf.id,
                       reassignApt.date,
                       reassignApt.startTime,
@@ -1698,14 +1730,18 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={Boolean(reassignConflict)}
+                  disabled={Boolean(reassignConflict) || submittingAction}
                   className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                    reassignConflict
+                    reassignConflict || submittingAction
                       ? 'bg-neutral-300 text-neutral-500 cursor-not-allowed'
                       : 'text-white bg-teal-800 hover:bg-teal-900 shadow-xs'
                   }`}
                 >
-                  {selectedNewCaregiverId === '' ? 'Confirm Unassignment' : 'Confirm Assignment'}
+                  {submittingAction
+                    ? 'Assigning...'
+                    : selectedNewCaregiverId === ''
+                    ? 'Confirm Unassignment'
+                    : 'Confirm Assignment'}
                 </button>
               </div>
             </form>
@@ -1753,6 +1789,12 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
                 />
               </div>
 
+              {cancelError && (
+                <div className="p-2 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 text-[11px]">
+                  {cancelError}
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-100">
                 <button
                   type="button"
@@ -1763,9 +1805,10 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-3.5 py-1.5 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-lg transition-colors cursor-pointer"
+                  disabled={submittingAction}
+                  className="px-3.5 py-1.5 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-lg transition-colors cursor-pointer disabled:opacity-60"
                 >
-                  Yes, Cancel Visit
+                  {submittingAction ? 'Cancelling...' : 'Yes, Cancel Visit'}
                 </button>
               </div>
             </form>

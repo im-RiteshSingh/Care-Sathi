@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { StaffMember, StaffType, StaffStatus } from '../../types';
-import { validateIndianPhone, validateEmail } from '../../services/storageService';
+import { validateIndianPhone, validateEmail } from '../../services/validation';
 import { X } from 'lucide-react';
 
 interface StaffModalProps {
   initialStaff?: StaffMember | null;
   onClose: () => void;
-  onSave: (staffData: Omit<StaffMember, 'id' | 'joinedDate' | 'assignedAppointmentsCount' | 'leaveDates'> & { id?: string }) => void;
+  onSave: (staffData: Omit<StaffMember, 'id' | 'joinedDate' | 'assignedAppointmentsCount' | 'leaveDates'> & { id?: string }) => Promise<void> | void;
 }
 
 export const StaffModal: React.FC<StaffModalProps> = ({
@@ -27,8 +27,9 @@ export const StaffModal: React.FC<StaffModalProps> = ({
   const [shift, setShift] = useState(initialStaff?.shift || 'Morning (08:00 - 14:00)');
   const [city, setCity] = useState(initialStaff?.city || 'Bengaluru');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs: Record<string, string> = {};
 
@@ -59,21 +60,27 @@ export const StaffModal: React.FC<StaffModalProps> = ({
       .map((s) => s.trim())
       .filter(Boolean);
 
-    onSave({
-      id: initialStaff?.id,
-      name,
-      email,
-      phone,
-      type,
-      skills,
-      status,
-      experienceYears: Number(experienceYears) || 3,
-      rating: Number(rating) || 4.8,
-      shift,
-      city,
-    });
-
-    onClose();
+    setSubmitting(true);
+    try {
+      await onSave({
+        id: initialStaff?.id,
+        name,
+        email,
+        phone: phoneCheck.formatted,
+        type,
+        skills,
+        status,
+        experienceYears: Number(experienceYears) || 3,
+        rating: Number(rating) || 4.8,
+        shift,
+        city,
+      });
+      onClose();
+    } catch (err) {
+      setErrors({ submit: err instanceof Error ? err.message : 'Unable to save staff profile.' });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -211,6 +218,12 @@ export const StaffModal: React.FC<StaffModalProps> = ({
             />
           </div>
 
+          {errors.submit && (
+            <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 text-[11px]">
+              {errors.submit}
+            </div>
+          )}
+
           <div className="flex items-center justify-between pt-3 border-t border-neutral-100">
             <button
               type="button"
@@ -221,9 +234,10 @@ export const StaffModal: React.FC<StaffModalProps> = ({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-lg shadow-xs transition-colors"
+              disabled={submitting}
+              className="px-4 py-2 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-lg shadow-xs transition-colors disabled:opacity-60"
             >
-              {initialStaff ? 'Save Changes' : 'Register Staff'}
+              {submitting ? 'Saving...' : initialStaff ? 'Save Changes' : 'Register Staff'}
             </button>
           </div>
         </form>
