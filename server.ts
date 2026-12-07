@@ -425,6 +425,13 @@ async function startServer() {
     if (membership.role !== 'OWNER' && membership.role !== 'ADMIN') {
       throw new Error('FORBIDDEN: Only Agency Owner or Admin may perform scheduling operations');
     }
+    const agency = await getFirestoreDoc('agencies', String(membership.agencyId), authUser.idToken);
+    if (!agency) {
+      throw new Error('FORBIDDEN: Associated agency workspace was not found');
+    }
+    if (agency.status === 'Suspended') {
+      throw new Error('FORBIDDEN: This agency workspace has been suspended by the platform administrator.');
+    }
     return { authUser, membership };
   }
 

@@ -10,6 +10,16 @@ export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 export const FIREBASE_API_KEY = firebaseConfig.apiKey;
 
+// Bootstrapped platform developer administrator (verified token enforced server-side in firestore.rules)
+export const PLATFORM_ADMIN_EMAIL = 'riteshlalganj4@gmail.com';
+
+export function isPlatformAdminUser(
+  user: { email?: string | null; emailVerified?: boolean | null } | null | undefined
+): boolean {
+  if (!user || !user.email || user.emailVerified !== true) return false;
+  return user.email.trim().toLowerCase() === PLATFORM_ADMIN_EMAIL;
+}
+
 // Ensure persistent authenticated sessions across page reloads
 if (typeof window !== 'undefined') {
   setPersistence(auth, browserLocalPersistence).catch((err) => {

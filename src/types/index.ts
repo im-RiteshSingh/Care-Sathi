@@ -100,7 +100,7 @@ export interface ActivityLogEntry {
   agencyId?: string;
   actorId?: string;
   actorUid?: string;
-  actorRole?: UserRole;
+  actorRole?: UserRole | 'PLATFORM_ADMIN';
   timestamp: string;
   type: 'STATUS_CHANGE' | 'ASSIGNMENT' | 'CREATED' | 'VITALS_LOGGED' | 'ISSUE_REPORTED' | 'NOTE_ADDED' | 'SECURITY';
   action: string;
@@ -225,4 +225,83 @@ export interface StaffLeaveRecord {
   createdByUid?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  agencyId: string;
+  threadId: string; // staffId for STAFF threads, userId for ADMIN threads
+  staffName: string;
+  staffRole: 'STAFF' | 'ADMIN';
+  senderUid: string;
+  senderName: string;
+  senderRole: UserRole;
+  text: string;
+  hasPhoto: boolean;
+  mediaId?: string;
+  mediaMimeType?: 'image/jpeg' | 'image/png' | 'image/webp';
+  mediaFileName?: string;
+  mediaSizeBytes?: number;
+  seen: boolean;
+  seenAt?: string;
+  seenByUid?: string;
+  seenByName?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatMessageMedia {
+  id: string;
+  agencyId: string;
+  threadId: string;
+  messageId: string;
+  senderUid: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  fileName: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  dataUrl: string;
+  createdAt: string;
+}
+
+export interface PlatformAgencyRecord extends AgencySettings {
+  agencyId: string;
+  ownerUid: string;
+  status: 'Active' | 'Suspended';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EraseEmployeeTarget {
+  name: string;
+  email: string;
+  role: 'ADMIN' | 'STAFF';
+  staffId?: string;
+  userId?: string;
+  staffType?: StaffType;
+}
+
+export interface EraseEmployeeOptions {
+  deleteMessagesAndPhotos: boolean;
+  deleteInvitations: boolean;
+  deleteLeaveRecords: boolean;
+  unassignUpcomingVisits: boolean;
+  anonymizePastVisits: boolean;
+}
+
+export interface EraseEmployeeSummary {
+  employeeName: string;
+  employeeEmail: string;
+  employeeRole: 'ADMIN' | 'STAFF';
+  deletedMembership: boolean;
+  deletedUserProfile: boolean;
+  deletedStaffRecord: boolean;
+  deletedMessages: number;
+  deletedPhotos: number;
+  deletedInvitations: number;
+  deletedLeaveRecords: number;
+  unassignedUpcomingVisits: number;
+  anonymizedPastVisits: number;
+  hadAuthAccount: boolean;
 }

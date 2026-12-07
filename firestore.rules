@@ -74,6 +74,24 @@ service cloud.firestore {
       return isActiveMember() && memberRole() == 'STAFF';
     }
 
+    function isThreadParticipant(threadId) {
+      return isOwner()
+        || (isStaffMember() && memberStaffId() != '' && threadId == memberStaffId())
+        || (isActiveMember() && memberRole() == 'ADMIN' && threadId == request.auth.uid);
+    }
+
+    // Bootstrapped developer super-admin (strictly requires verified email token)
+    function isPlatformAdmin() {
+      return isVerified()
+        && request.auth.token.email == 'riteshlalganj4@gmail.com';
+    }
+
+    // Enforce agency-level suspension across operational writes
+    function isAgencyActive() {
+      return exists(/databases/$(database)/documents/agencies/$(memberAgencyId()))
+        && get(/databases/$(database)/documents/agencies/$(memberAgencyId())).data.status == 'Active';
+    }
+
     // ---------------------------------------------------------
     // VALIDATION BLUEPRINTS (CALL ON CREATE AND UPDATE)
     // ---------------------------------------------------------
@@ -351,10 +369,94 @@ service cloud.firestore {
       && isValidId(data.agencyId)
       && isValidId(data.actorUid)
       && isNonEmptyStr(data.actorName, 120)
-      && data.actorRole in ['OWNER', 'ADMIN', 'STAFF']
+      && data.actorRole in ['OWNER', 'ADMIN', 'STAFF', 'PLATFORM_ADMIN']
       && data.type in ['STATUS_CHANGE', 'ASSIGNMENT', 'CREATED', 'ISSUE_REPORTED', 'NOTE_ADDED', 'SECURITY']
       && isNonEmptyStr(data.action, 240)
       && isOptStr(data, 'details', 600)
+      && data.createdAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll([
+        'id', 'agencyId', 'threadId', 'staffName', 'staffRole',
+        'senderUid', 'senderName', 'senderRole', 'text', 'hasPhoto',
+        'seen', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'agencyId', 'threadId', 'staffName', 'staffRole',
+        'senderUid', 'senderName', 'senderRole', 'text', 'hasPhoto',
+        'mediaId', 'mediaMimeType', 'mediaFileName', 'mediaSizeBytes',
+        'seen', 'seenAt', 'seenByUid', 'seenByName', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id) && data.id.size() >= 3 && data.id.size() <= 128
+      && isValidId(data.agencyId) && data.agencyId.size() >= 3 && data.agencyId.size() <= 128
+      && isValidId(data.threadId) && data.threadId.size() <= 128
+      && isNonEmptyStr(data.staffName, 120)
+      && data.staffRole in ['STAFF', 'ADMIN']
+      && isValidId(data.senderUid) && data.senderUid.size() <= 128
+      && isNonEmptyStr(data.senderName, 120)
+      && data.senderRole in ['OWNER', 'ADMIN', 'STAFF']
+      && data.text is string && data.text.size() <= 2000
+      && data.hasPhoto is bool
+      && (data.text.size() >= 1 || data.hasPhoto == true)
+      && (
+        (
+          data.hasPhoto == true
+          && 'mediaId' in data && isValidId(data.mediaId) && data.mediaId.size() >= 3 && data.mediaId.size() <= 128
+          && 'mediaMimeType' in data && data.mediaMimeType in ['image/jpeg', 'image/png', 'image/webp']
+          && isOptStr(data, 'mediaFileName', 140)
+          && (!('mediaSizeBytes' in data) || (data.mediaSizeBytes is number && data.mediaSizeBytes >= 1 && data.mediaSizeBytes <= 400000))
+        ) || (
+          data.hasPhoto == false
+          && !('mediaId' in data)
+          && !('mediaMimeType' in data)
+          && !('mediaFileName' in data)
+          && !('mediaSizeBytes' in data)
+        )
+      )
+      && data.seen is bool
+      && (
+        (
+          data.seen == false
+          && !('seenAt' in data)
+          && !('seenByUid' in data)
+          && !('seenByName' in data)
+        ) || (
+          data.seen == true
+          && 'seenAt' in data && data.seenAt is timestamp
+          && 'seenByUid' in data && isValidId(data.seenByUid) && data.seenByUid.size() <= 128
+          && 'seenByName' in data && isNonEmptyStr(data.seenByName, 120)
+        )
+      )
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidMessageMedia(data) {
+      return data.keys().hasAll([
+        'id', 'agencyId', 'threadId', 'messageId', 'senderUid',
+        'mimeType', 'fileName', 'width', 'height', 'sizeBytes', 'dataUrl', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'agencyId', 'threadId', 'messageId', 'senderUid',
+        'mimeType', 'fileName', 'width', 'height', 'sizeBytes', 'dataUrl', 'createdAt'
+      ])
+      && isValidId(data.id) && data.id.size() >= 3 && data.id.size() <= 128
+      && isValidId(data.agencyId) && data.agencyId.size() >= 3 && data.agencyId.size() <= 128
+      && isValidId(data.threadId) && data.threadId.size() <= 128
+      && isValidId(data.messageId) && data.messageId.size() >= 3 && data.messageId.size() <= 128
+      && isValidId(data.senderUid) && data.senderUid.size() <= 128
+      && data.mimeType in ['image/jpeg', 'image/png', 'image/webp']
+      && data.fileName is string && data.fileName.size() <= 140
+      && data.width is number && data.width >= 1 && data.width <= 4096
+      && data.height is number && data.height >= 1 && data.height <= 4096
+      && data.sizeBytes is number && data.sizeBytes >= 1 && data.sizeBytes <= 400000
+      && data.dataUrl is string && data.dataUrl.size() >= 30 && data.dataUrl.size() <= 560000
+      && (
+        (data.mimeType == 'image/jpeg' && data.dataUrl[0:23] == 'data:image/jpeg;base64,')
+        || (data.mimeType == 'image/png' && data.dataUrl[0:22] == 'data:image/png;base64,')
+        || (data.mimeType == 'image/webp' && data.dataUrl[0:23] == 'data:image/webp;base64,')
+      )
       && data.createdAt is timestamp;
     }
 
@@ -364,8 +466,11 @@ service cloud.firestore {
 
     // 1. AGENCIES
     match /agencies/{agencyId} {
-      allow get: if isValidId(agencyId) && isActiveMember() && memberAgencyId() == agencyId;
-      allow list: if false;
+      allow get: if isValidId(agencyId) && (
+        isPlatformAdmin() ||
+        (isActiveMember() && memberAgencyId() == agencyId)
+      );
+      allow list: if isPlatformAdmin() && request.query.limit <= 250;
 
       // Atomic Owner onboarding: only if user has no existing membership & creates their own membership in same batch
       allow create: if isVerified()
@@ -380,20 +485,31 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.agencyId == agencyId
         && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.role == 'OWNER';
 
-      // Only Owner of this agency can update agency profile/settings
-      allow update: if isValidId(agencyId)
-        && isOwner()
-        && memberAgencyId() == agencyId
+      // Action-based update: Owner updates profile/settings (active agency only) OR Platform Admin suspends/reactivates
+      allow update: if isVerified()
+        && isValidId(agencyId)
         && isValidAgency(incoming())
         && incoming().agencyId == existing().agencyId
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'agencyName', 'tagline', 'registrationNumber', 'gstin',
-          'contactEmail', 'contactPhone', 'emergencyHotline', 'headquarters', 'city',
-          'currency', 'autoConfirmOnline', 'smsNotifications', 'whatsappAlerts', 'updatedAt'
-        ]);
+        && (
+          (
+            isOwner()
+            && memberAgencyId() == agencyId
+            && existing().status == 'Active'
+            && incoming().status == 'Active'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'agencyName', 'tagline', 'registrationNumber', 'gstin',
+              'contactEmail', 'contactPhone', 'emergencyHotline', 'headquarters', 'city',
+              'currency', 'autoConfirmOnline', 'smsNotifications', 'whatsappAlerts', 'updatedAt'
+            ])
+          ) || (
+            isPlatformAdmin()
+            && incoming().status in ['Active', 'Suspended']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
 
       allow delete: if false;
     }
@@ -401,11 +517,13 @@ service cloud.firestore {
     // 2. USERS
     match /users/{userId} {
       allow get: if isValidId(userId) && (
+        isPlatformAdmin() ||
         (isVerified() && request.auth.uid == userId) ||
         (isAgencyManager() && existing().agencyId == memberAgencyId())
       );
 
-      allow list: if isAgencyManager() && resource.data.agencyId == memberAgencyId();
+      allow list: if (isPlatformAdmin() && request.query.limit <= 250)
+        || (isAgencyManager() && resource.data.agencyId == memberAgencyId());
 
       allow create: if isVerified()
         && isValidId(userId)
@@ -419,31 +537,51 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.agencyId == incoming().agencyId
         && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.role == incoming().role;
 
-      // Only Owner of same agency can update user status/role (cannot demote Owner or alter agencyId)
-      allow update: if isValidId(userId)
-        && isOwner()
-        && existing().agencyId == memberAgencyId()
-        && existing().role != 'OWNER'
+      // Owner of active agency OR Platform Admin updates non-owner account status/profile
+      allow update: if isVerified()
+        && isValidId(userId)
         && isValidUser(incoming())
         && incoming().uid == existing().uid
         && incoming().email == existing().email
         && incoming().agencyId == existing().agencyId
-        && incoming().role in ['ADMIN', 'STAFF']
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'role', 'name', 'staffId', 'updatedAt']);
+        && (
+          (
+            isOwner()
+            && isAgencyActive()
+            && existing().agencyId == memberAgencyId()
+            && existing().role != 'OWNER'
+            && incoming().role in ['ADMIN', 'STAFF']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'role', 'name', 'staffId', 'updatedAt'])
+          ) || (
+            isPlatformAdmin()
+            && userId != request.auth.uid
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
 
-      allow delete: if false;
+      // Permanent employee erasure: Owner (same active agency) may delete non-owner user profiles
+      allow delete: if isVerified()
+        && isValidId(userId)
+        && userId != request.auth.uid
+        && existing().role != 'OWNER'
+        && isOwner()
+        && isAgencyActive()
+        && existing().agencyId == memberAgencyId();
     }
 
     // 3. MEMBERSHIPS (Authoritative RBAC & Tenant Binding)
     match /memberships/{userId} {
       allow get: if isValidId(userId) && (
+        isPlatformAdmin() ||
         (isVerified() && request.auth.uid == userId) ||
         (isAgencyManager() && existing().agencyId == memberAgencyId())
       );
 
-      allow list: if isAgencyManager() && resource.data.agencyId == memberAgencyId();
+      allow list: if (isPlatformAdmin() && request.query.limit <= 250)
+        || (isAgencyManager() && resource.data.agencyId == memberAgencyId());
 
       allow create: if isVerified()
         && isValidId(userId)
@@ -462,7 +600,7 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/agencies/$(incoming().agencyId)).data.ownerUid == request.auth.uid
             && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.agencyId == incoming().agencyId
           ) ||
-          // Path B: Valid Invitation activation (Admin or Caregiver)
+          // Path B: Valid Invitation activation (Admin or Caregiver) into an active agency
           (
             incoming().role in ['ADMIN', 'STAFF']
             && 'invitationId' in incoming()
@@ -473,41 +611,62 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.email == request.auth.token.email
             && get(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.agencyId == incoming().agencyId
             && get(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.role == incoming().role
+            && get(/databases/$(database)/documents/agencies/$(incoming().agencyId)).data.status == 'Active'
             && getAfter(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.status == 'Accepted'
             && getAfter(/databases/$(database)/documents/invitations/$(incoming().invitationId)).data.acceptedByUid == request.auth.uid
             && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.agencyId == incoming().agencyId
           )
         );
 
-      // Only Owner of same agency can activate/deactivate non-owner employees
-      allow update: if isValidId(userId)
-        && isOwner()
-        && existing().agencyId == memberAgencyId()
-        && existing().role != 'OWNER'
+      // Owner of active agency (non-owner only) OR Platform Admin (non-self status only)
+      allow update: if isVerified()
+        && isValidId(userId)
         && userId != request.auth.uid
         && isValidMembership(incoming())
         && incoming().userId == existing().userId
         && incoming().agencyId == existing().agencyId
         && incoming().email == existing().email
-        && incoming().role in ['ADMIN', 'STAFF']
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'role', 'staffId', 'updatedAt']);
+        && (
+          (
+            isOwner()
+            && isAgencyActive()
+            && existing().agencyId == memberAgencyId()
+            && existing().role != 'OWNER'
+            && incoming().role in ['ADMIN', 'STAFF']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'role', 'staffId', 'updatedAt'])
+          ) || (
+            isPlatformAdmin()
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
 
-      allow delete: if false;
+      // Permanent employee erasure: Owner (same active agency) may delete non-owner memberships
+      allow delete: if isVerified()
+        && isValidId(userId)
+        && userId != request.auth.uid
+        && existing().role != 'OWNER'
+        && isOwner()
+        && isAgencyActive()
+        && existing().agencyId == memberAgencyId();
     }
 
     // 4. INVITATIONS
     match /invitations/{invitationId} {
       allow get: if isValidId(invitationId) && isVerified() && (
+        isPlatformAdmin() ||
         (existing().email == request.auth.token.email) ||
         (isAgencyManager() && existing().agencyId == memberAgencyId())
       );
 
-      allow list: if isAgencyManager() && resource.data.agencyId == memberAgencyId();
+      allow list: if (isPlatformAdmin() && request.query.limit <= 250)
+        || (isAgencyManager() && resource.data.agencyId == memberAgencyId());
 
       allow create: if isValidId(invitationId)
         && isAgencyManager()
+        && isAgencyActive()
         && isValidInvitation(incoming())
         && incoming().id == invitationId
         && incoming().agencyId == memberAgencyId()
@@ -534,23 +693,26 @@ service cloud.firestore {
             existing().status == 'Pending'
             && request.time < existing().expiresAt
             && existing().email == request.auth.token.email
+            && get(/databases/$(database)/documents/agencies/$(existing().agencyId)).data.status == 'Active'
             && incoming().status == 'Accepted'
             && incoming().acceptedByUid == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'updatedAt'])
             && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.agencyId == existing().agencyId
             && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.role == existing().role
           ) ||
-          // Action 2: Owner/Admin revoking a pending invite
+          // Action 2: Owner/Admin (active agency) or Platform Admin revoking a pending invite
           (
-            isAgencyManager()
-            && existing().agencyId == memberAgencyId()
+            (isPlatformAdmin() || (isAgencyManager() && isAgencyActive() && existing().agencyId == memberAgencyId()))
             && existing().status == 'Pending'
             && incoming().status == 'Revoked'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
         );
 
-      allow delete: if false;
+      allow delete: if isVerified() && isValidId(invitationId) && (
+        isPlatformAdmin() ||
+        (isOwner() && isAgencyActive() && existing().agencyId == memberAgencyId())
+      );
     }
 
     // 5. PATIENTS (Operational Intake Only - Never Readable Directly by Caregivers)
@@ -560,6 +722,7 @@ service cloud.firestore {
 
       allow create: if isValidId(patientId)
         && isAgencyManager()
+        && isAgencyActive()
         && isValidPatient(incoming())
         && incoming().id == patientId
         && incoming().agencyId == memberAgencyId()
@@ -568,6 +731,7 @@ service cloud.firestore {
 
       allow update: if isValidId(patientId)
         && isAgencyManager()
+        && isAgencyActive()
         && existing().agencyId == memberAgencyId()
         && isValidPatient(incoming())
         && incoming().id == existing().id
@@ -581,23 +745,28 @@ service cloud.firestore {
           'status', 'notes', 'emergencyContact', 'updatedAt'
         ]);
 
-      allow delete: if isValidId(patientId) && isOwner() && existing().agencyId == memberAgencyId();
+      allow delete: if isValidId(patientId) && isOwner() && isAgencyActive() && existing().agencyId == memberAgencyId();
     }
 
     // 6. STAFF ROSTER
     match /staff/{staffId} {
-      allow get: if isValidId(staffId) && isActiveMember() && existing().agencyId == memberAgencyId() && (
-        isAgencyManager() ||
-        (isStaffMember() && (staffId == memberStaffId() || ('userId' in existing() && existing().userId == request.auth.uid)))
+      allow get: if isValidId(staffId) && (
+        isPlatformAdmin() ||
+        (isActiveMember() && existing().agencyId == memberAgencyId() && (
+          isAgencyManager() ||
+          (isStaffMember() && (staffId == memberStaffId() || ('userId' in existing() && existing().userId == request.auth.uid)))
+        ))
       );
 
-      allow list: if isActiveMember() && resource.data.agencyId == memberAgencyId() && (
-        isAgencyManager() ||
-        (isStaffMember() && resource.data.userId == request.auth.uid)
-      );
+      allow list: if (isPlatformAdmin() && request.query.limit <= 250)
+        || (isActiveMember() && resource.data.agencyId == memberAgencyId() && (
+          isAgencyManager() ||
+          (isStaffMember() && resource.data.userId == request.auth.uid)
+        ));
 
       allow create: if isValidId(staffId)
         && isAgencyManager()
+        && isAgencyActive()
         && isValidStaff(incoming())
         && incoming().id == staffId
         && incoming().agencyId == memberAgencyId()
@@ -616,6 +785,7 @@ service cloud.firestore {
           // Action 1: Owner/Admin modifying staff details, status, or leaveDates
           (
             isAgencyManager()
+            && isAgencyActive()
             && existing().agencyId == memberAgencyId()
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'email', 'phone', 'type', 'skills', 'status', 'experienceYears',
@@ -627,13 +797,19 @@ service cloud.firestore {
             (!('userId' in existing()) || existing().userId == '')
             && existing().email == request.auth.token.email
             && incoming().userId == request.auth.uid
+            && get(/databases/$(database)/documents/agencies/$(existing().agencyId)).data.status == 'Active'
             && incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'updatedAt'])
             && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.agencyId == existing().agencyId
             && getAfter(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.staffId == staffId
           )
         );
 
-      allow delete: if false;
+      // Permanent employee erasure: Owner of same active agency may remove staff roster record
+      allow delete: if isVerified()
+        && isValidId(staffId)
+        && isOwner()
+        && isAgencyActive()
+        && existing().agencyId == memberAgencyId();
     }
 
     // 7. SERVICES
@@ -643,6 +819,7 @@ service cloud.firestore {
 
       allow create: if isValidId(serviceId)
         && isAgencyManager()
+        && isAgencyActive()
         && isValidService(incoming())
         && incoming().id == serviceId
         && incoming().agencyId == memberAgencyId()
@@ -651,6 +828,7 @@ service cloud.firestore {
 
       allow update: if isValidId(serviceId)
         && isAgencyManager()
+        && isAgencyActive()
         && existing().agencyId == memberAgencyId()
         && isValidService(incoming())
         && incoming().id == existing().id
@@ -679,6 +857,7 @@ service cloud.firestore {
 
       allow create: if isValidId(appointmentId)
         && isAgencyManager()
+        && isAgencyActive()
         && isValidAppointment(incoming())
         && incoming().id == appointmentId
         && incoming().agencyId == memberAgencyId()
@@ -693,6 +872,7 @@ service cloud.firestore {
 
       allow update: if isValidId(appointmentId)
         && isActiveMember()
+        && isAgencyActive()
         && existing().agencyId == memberAgencyId()
         && isValidAppointment(incoming())
         && incoming().id == existing().id
@@ -729,7 +909,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isValidId(appointmentId) && isOwner() && existing().agencyId == memberAgencyId();
+      allow delete: if isValidId(appointmentId) && isOwner() && isAgencyActive() && existing().agencyId == memberAgencyId();
     }
 
     // 9. STAFF LEAVES
@@ -746,6 +926,7 @@ service cloud.firestore {
 
       allow create: if isValidId(leaveId)
         && isAgencyManager()
+        && isAgencyActive()
         && isValidStaffLeave(incoming())
         && incoming().id == leaveId
         && incoming().agencyId == memberAgencyId()
@@ -754,6 +935,7 @@ service cloud.firestore {
 
       allow update: if isValidId(leaveId)
         && isAgencyManager()
+        && isAgencyActive()
         && existing().agencyId == memberAgencyId()
         && isValidStaffLeave(incoming())
         && incoming().id == existing().id
@@ -764,7 +946,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reason', 'updatedAt']);
 
-      allow delete: if isValidId(leaveId) && isAgencyManager() && existing().agencyId == memberAgencyId();
+      allow delete: if isValidId(leaveId) && isAgencyManager() && isAgencyActive() && existing().agencyId == memberAgencyId();
     }
 
     // 10. APPOINTMENT EVENTS (Immutable Visit History)
@@ -781,6 +963,7 @@ service cloud.firestore {
 
       allow create: if isValidId(eventId)
         && isActiveMember()
+        && isAgencyActive()
         && isValidAppointmentEvent(incoming())
         && incoming().id == eventId
         && incoming().agencyId == memberAgencyId()
@@ -802,19 +985,167 @@ service cloud.firestore {
 
     // 11. AUDIT LOGS (Immutable Security Ledger)
     match /audit_logs/{logId} {
-      allow get: if isValidId(logId) && isAgencyManager() && existing().agencyId == memberAgencyId();
-      allow list: if isAgencyManager() && resource.data.agencyId == memberAgencyId();
+      allow get: if isValidId(logId) && (
+        isPlatformAdmin() ||
+        (isAgencyManager() && existing().agencyId == memberAgencyId())
+      );
+      allow list: if (isPlatformAdmin() && request.query.limit <= 250)
+        || (isAgencyManager() && resource.data.agencyId == memberAgencyId());
 
-      allow create: if isValidId(logId)
-        && isActiveMember()
+      allow create: if isVerified()
+        && isValidId(logId)
         && isValidAuditLog(incoming())
         && incoming().id == logId
-        && incoming().agencyId == memberAgencyId()
         && incoming().actorUid == request.auth.uid
-        && incoming().actorRole == memberRole()
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && (
+          (
+            isActiveMember()
+            && isAgencyActive()
+            && incoming().agencyId == memberAgencyId()
+            && incoming().actorRole == memberRole()
+          ) || (
+            isPlatformAdmin()
+            && incoming().actorRole == 'PLATFORM_ADMIN'
+            && exists(/databases/$(database)/documents/agencies/$(incoming().agencyId))
+          )
+        );
 
       allow update, delete: if false;
+    }
+
+    // 12. MESSAGES (Private Two-Way Owner <-> Staff/Admin Threads with Seen Receipts)
+    match /messages/{messageId} {
+      allow get: if isVerified()
+        && isValidId(messageId)
+        && isActiveMember()
+        && existing().agencyId == memberAgencyId()
+        && isThreadParticipant(existing().threadId);
+
+      allow list: if isActiveMember()
+        && resource.data.agencyId == memberAgencyId()
+        && (
+          isOwner()
+          || (isStaffMember() && memberStaffId() != '' && resource.data.threadId == memberStaffId())
+          || (memberRole() == 'ADMIN' && resource.data.threadId == request.auth.uid)
+        );
+
+      allow create: if isVerified()
+        && isValidId(messageId)
+        && isValidMessage(incoming())
+        && incoming().id == messageId
+        && incoming().senderUid == request.auth.uid
+        && incoming().seen == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isActiveMember()
+        && isAgencyActive()
+        && incoming().agencyId == memberAgencyId()
+        && incoming().senderRole == memberRole()
+        && (
+          (
+            isOwner()
+            && (
+              (
+                incoming().staffRole == 'STAFF'
+                && exists(/databases/$(database)/documents/staff/$(incoming().threadId))
+                && get(/databases/$(database)/documents/staff/$(incoming().threadId)).data.agencyId == memberAgencyId()
+              ) || (
+                incoming().staffRole == 'ADMIN'
+                && exists(/databases/$(database)/documents/memberships/$(incoming().threadId))
+                && get(/databases/$(database)/documents/memberships/$(incoming().threadId)).data.agencyId == memberAgencyId()
+                && get(/databases/$(database)/documents/memberships/$(incoming().threadId)).data.role == 'ADMIN'
+              )
+            )
+          ) || (
+            isStaffMember()
+            && incoming().staffRole == 'STAFF'
+            && memberStaffId() != ''
+            && incoming().threadId == memberStaffId()
+          ) || (
+            memberRole() == 'ADMIN'
+            && incoming().staffRole == 'ADMIN'
+            && incoming().threadId == request.auth.uid
+          )
+        )
+        && (
+          incoming().hasPhoto == false
+          || (
+            existsAfter(/databases/$(database)/documents/message_media/$(incoming().mediaId))
+            && getAfter(/databases/$(database)/documents/message_media/$(incoming().mediaId)).data.agencyId == memberAgencyId()
+            && getAfter(/databases/$(database)/documents/message_media/$(incoming().mediaId)).data.threadId == incoming().threadId
+            && getAfter(/databases/$(database)/documents/message_media/$(incoming().mediaId)).data.messageId == messageId
+          )
+        );
+
+      // Action-Based Update: Recipient marks an unseen message as seen (terminal lock: false -> true)
+      allow update: if isVerified()
+        && isValidId(messageId)
+        && isValidMessage(incoming())
+        && incoming().id == existing().id
+        && incoming().agencyId == existing().agencyId
+        && incoming().threadId == existing().threadId
+        && incoming().staffName == existing().staffName
+        && incoming().staffRole == existing().staffRole
+        && incoming().senderUid == existing().senderUid
+        && incoming().senderName == existing().senderName
+        && incoming().senderRole == existing().senderRole
+        && incoming().text == existing().text
+        && incoming().hasPhoto == existing().hasPhoto
+        && incoming().createdAt == existing().createdAt
+        && existing().senderUid != request.auth.uid
+        && existing().seen == false
+        && incoming().seen == true
+        && incoming().seenByUid == request.auth.uid
+        && incoming().seenAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['seen', 'seenAt', 'seenByUid', 'seenByName', 'updatedAt'])
+        && isActiveMember()
+        && isAgencyActive()
+        && existing().agencyId == memberAgencyId()
+        && isThreadParticipant(existing().threadId);
+
+      // Owner of same active agency may permanently erase messages during employee data removal
+      allow delete: if isVerified()
+        && isValidId(messageId)
+        && isOwner()
+        && isAgencyActive()
+        && existing().agencyId == memberAgencyId();
+    }
+
+    // 13. MESSAGE MEDIA (Write-Once Split Photo Attachments, Fetched On Demand by ID)
+    match /message_media/{mediaId} {
+      allow get: if isVerified()
+        && isValidId(mediaId)
+        && isActiveMember()
+        && existing().agencyId == memberAgencyId()
+        && isThreadParticipant(existing().threadId);
+
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(mediaId)
+        && isValidMessageMedia(incoming())
+        && incoming().id == mediaId
+        && incoming().senderUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && isActiveMember()
+        && isAgencyActive()
+        && incoming().agencyId == memberAgencyId()
+        && isThreadParticipant(incoming().threadId)
+        && existsAfter(/databases/$(database)/documents/messages/$(incoming().messageId))
+        && getAfter(/databases/$(database)/documents/messages/$(incoming().messageId)).data.agencyId == memberAgencyId()
+        && getAfter(/databases/$(database)/documents/messages/$(incoming().messageId)).data.threadId == incoming().threadId
+        && getAfter(/databases/$(database)/documents/messages/$(incoming().messageId)).data.mediaId == mediaId;
+
+      allow update: if false;
+
+      // Owner of same active agency may permanently erase shared photos during employee data removal
+      allow delete: if isVerified()
+        && isValidId(mediaId)
+        && isOwner()
+        && isAgencyActive()
+        && existing().agencyId == memberAgencyId();
     }
   }
 }

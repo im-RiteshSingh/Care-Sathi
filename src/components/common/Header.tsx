@@ -5,8 +5,10 @@ import {
   Building2,
   Bell,
   ChevronDown,
+  Shield,
   ShieldCheck,
   LogOut,
+  MessageSquare,
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -16,6 +18,8 @@ interface HeaderProps {
   activeTab: string;
   onNavigate: (tab: string) => void;
   unassignedCount: number;
+  unreadMessagesCount?: number;
+  isPlatformAdmin?: boolean;
   onLogout: () => void;
   onOpenAuditLedger: () => void;
 }
@@ -27,6 +31,8 @@ export const Header: React.FC<HeaderProps> = ({
   activeTab,
   onNavigate,
   unassignedCount,
+  unreadMessagesCount = 0,
+  isPlatformAdmin = false,
   onLogout,
   onOpenAuditLedger,
 }) => {
@@ -40,6 +46,21 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   const notifications = [
+    ...(unreadMessagesCount > 0
+      ? [
+          {
+            id: 'unread-messages',
+            title: `${unreadMessagesCount} Unread Message${unreadMessagesCount === 1 ? '' : 's'}`,
+            desc:
+              currentRole === 'OWNER'
+                ? 'New message or photo received from your staff.'
+                : 'New message or photo received from the agency owner.',
+            time: 'New',
+            urgent: true,
+            tab: 'messages',
+          },
+        ]
+      : []),
     ...(unassignedCount > 0 && currentRole !== 'STAFF'
       ? [
           {
@@ -101,6 +122,26 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Zone 3: Authenticated User Session & Role Controls */}
       <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        {/* Quick Messages Button */}
+        <button
+          type="button"
+          onClick={() => onNavigate('messages')}
+          className={`relative p-2 rounded-lg transition-colors cursor-pointer ${
+            activeTab === 'messages'
+              ? 'bg-teal-50 text-teal-800'
+              : 'text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100'
+          }`}
+          title={currentRole === 'OWNER' ? 'Staff Messages' : 'Message Owner'}
+          aria-label={currentRole === 'OWNER' ? 'Staff Messages' : 'Message Owner'}
+        >
+          <MessageSquare className="w-4 h-4" />
+          {unreadMessagesCount > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-teal-800 text-white text-[9px] font-bold flex items-center justify-center ring-2 ring-white tabular-nums">
+              {unreadMessagesCount > 9 ? '9+' : unreadMessagesCount}
+            </span>
+          )}
+        </button>
+
         {/* Notifications Icon with Dispatch Alerts */}
         <div className="relative">
           <button
@@ -110,7 +151,7 @@ export const Header: React.FC<HeaderProps> = ({
             title="Dispatch Alerts"
           >
             <Bell className="w-4 h-4" />
-            {unassignedCount > 0 && currentRole !== 'STAFF' && (
+            {((unassignedCount > 0 && currentRole !== 'STAFF') || unreadMessagesCount > 0) && (
               <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white" />
             )}
           </button>
@@ -213,6 +254,20 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <ShieldCheck className="w-3.5 h-3.5 text-teal-800" />
                     <span>View Security Audit Ledger</span>
+                  </button>
+                )}
+
+                {isPlatformAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNavigate('developer-console');
+                      setShowUserMenu(false);
+                    }}
+                    className="w-full text-left px-3 py-2 text-teal-900 bg-teal-50/70 hover:bg-teal-100/80 rounded-lg transition-colors flex items-center gap-2 font-semibold cursor-pointer"
+                  >
+                    <Shield className="w-3.5 h-3.5 text-teal-800" />
+                    <span>Developer Console</span>
                   </button>
                 )}
 

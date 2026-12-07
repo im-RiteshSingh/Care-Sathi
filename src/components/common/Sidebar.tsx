@@ -10,9 +10,9 @@ import {
   ChevronLeft, 
   ChevronRight,
   ClipboardList,
-  Sparkles,
+  MessageSquare,
   PhoneCall,
-  MapPin
+  Shield,
 } from 'lucide-react';
 import { UserRole, AgencySettings } from '../../types';
 
@@ -22,8 +22,10 @@ interface SidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   unassignedCount: number;
+  unreadMessagesCount?: number;
   currentRole: UserRole;
   agencySettings?: AgencySettings;
+  isPlatformAdmin?: boolean;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -32,8 +34,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   collapsed,
   onToggleCollapse,
   unassignedCount,
+  unreadMessagesCount = 0,
   currentRole,
   agencySettings,
+  isPlatformAdmin = false,
 }) => {
   // Navigation items based on role (RBAC Enforced)
   const navItems = [
@@ -56,6 +60,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: ClipboardList,
       roles: ['OWNER', 'ADMIN', 'STAFF'],
       highlight: currentRole === 'STAFF',
+    },
+    {
+      id: 'messages',
+      label: currentRole === 'OWNER' ? 'Messages' : 'Message Owner',
+      icon: MessageSquare,
+      roles: ['OWNER', 'ADMIN', 'STAFF'],
+      badge: unreadMessagesCount > 0 ? `${unreadMessagesCount} new` : undefined,
+      hasUnreadDot: unreadMessagesCount > 0,
     },
     {
       id: 'patients',
@@ -149,7 +161,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 } ${collapsed ? 'justify-center px-2' : ''}`}
                 title={collapsed ? item.label : undefined}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-neutral-500'}`} />
+                <span className="relative shrink-0">
+                  <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-neutral-500'}`} />
+                  {collapsed && item.hasUnreadDot && (
+                    <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white" />
+                  )}
+                </span>
                 {!collapsed && (
                   <span className="truncate flex-1 text-left">{item.label}</span>
                 )}
@@ -165,6 +182,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
             );
           })}
+          {isPlatformAdmin && (
+            <div className="pt-2 mt-2 border-t border-neutral-100">
+              <button
+                type="button"
+                onClick={() => onNavigate('developer-console')}
+                className={`w-full flex items-center gap-3 px-3 py-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  activeTab === 'developer-console'
+                    ? 'bg-teal-900 text-white shadow-xs'
+                    : 'text-teal-900 bg-teal-50/70 hover:bg-teal-100/80 border border-teal-200/70'
+                } ${collapsed ? 'justify-center px-2' : ''}`}
+                title={collapsed ? 'Developer Console' : undefined}
+              >
+                <Shield
+                  className={`w-4 h-4 shrink-0 ${
+                    activeTab === 'developer-console' ? 'text-teal-200' : 'text-teal-800'
+                  }`}
+                />
+                {!collapsed && (
+                  <span className="truncate flex-1 text-left font-semibold">Developer Console</span>
+                )}
+                {!collapsed && (
+                  <span
+                    className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded ${
+                      activeTab === 'developer-console'
+                        ? 'bg-teal-800 text-teal-100'
+                        : 'bg-teal-800 text-white'
+                    }`}
+                  >
+                    DEV
+                  </span>
+                )}
+              </button>
+            </div>
+          )}
         </nav>
       </div>
 

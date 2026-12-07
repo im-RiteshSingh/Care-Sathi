@@ -31,6 +31,8 @@ import {
   User as UserIcon,
   ArrowLeft,
   ShieldAlert,
+  Shield,
+  PauseCircle,
 } from 'lucide-react';
 
 export type AuthGateMode =
@@ -38,13 +40,17 @@ export type AuthGateMode =
   | 'verify_email'
   | 'complete_owner_onboarding'
   | 'accept_invite'
-  | 'deactivated';
+  | 'deactivated'
+  | 'agency_suspended';
 
 interface AuthScreenProps {
   mode: AuthGateMode;
   firebaseUser: User | null;
   membership: AgencyMembership | null;
   inviteId: string | null;
+  suspendedAgencyName?: string;
+  isPlatformAdmin?: boolean;
+  onOpenDeveloperConsole?: () => void;
   onOnboardingComplete: (membership: AgencyMembership) => void;
   onRefreshAuth: () => Promise<void>;
 }
@@ -56,6 +62,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   firebaseUser,
   membership,
   inviteId,
+  suspendedAgencyName,
+  isPlatformAdmin = false,
+  onOpenDeveloperConsole,
   onOnboardingComplete,
   onRefreshAuth,
 }) => {
@@ -405,6 +414,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <ShieldCheck className="w-4 h-4" />
                 <span>{loading ? 'Provisioning Agency Workspace...' : 'Create Agency & Enter Dashboard'}</span>
               </button>
+
+              {isPlatformAdmin && onOpenDeveloperConsole && (
+                <div className="pt-2 border-t border-neutral-100">
+                  <button
+                    type="button"
+                    onClick={onOpenDeveloperConsole}
+                    className="w-full min-h-[42px] py-2.5 px-4 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Shield className="w-4 h-4 text-teal-800" />
+                    <span>Open Developer Console</span>
+                  </button>
+                </div>
+              )}
             </form>
           )}
 
@@ -447,6 +469,56 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   Contact your Agency Owner if you need your access restored.
                 </p>
               </div>
+
+              {isPlatformAdmin && onOpenDeveloperConsole && (
+                <button
+                  type="button"
+                  onClick={onOpenDeveloperConsole}
+                  className="w-full min-h-[44px] py-2.5 px-4 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Shield className="w-4 h-4" />
+                  <span>Open Developer Console</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleSignOut}
+                disabled={loading}
+                className="w-full min-h-[44px] py-2.5 px-4 text-xs font-semibold text-neutral-800 bg-neutral-100 hover:bg-neutral-200 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          )}
+
+          {/* GATE 4B: AGENCY WORKSPACE SUSPENDED */}
+          {mode === 'agency_suspended' && (
+            <div className="space-y-4">
+              <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl space-y-2 text-rose-900">
+                <div className="font-bold text-sm flex items-center gap-2">
+                  <PauseCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>Agency Workspace Suspended</span>
+                </div>
+                <p className="text-xs leading-relaxed">
+                  Access to <strong>{suspendedAgencyName || membership?.agencyName || 'your agency'}</strong> has been temporarily suspended by the CareSaathi platform administrator. All scheduling actions and operational changes are locked until the workspace is reactivated.
+                </p>
+                <p className="text-[11px] text-rose-700">
+                  Please contact platform support if you believe this is an error.
+                </p>
+              </div>
+
+              {isPlatformAdmin && onOpenDeveloperConsole && (
+                <button
+                  type="button"
+                  onClick={onOpenDeveloperConsole}
+                  className="w-full min-h-[44px] py-2.5 px-4 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Shield className="w-4 h-4" />
+                  <span>Open Developer Console</span>
+                </button>
+              )}
 
               <button
                 type="button"

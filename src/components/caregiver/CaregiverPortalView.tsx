@@ -30,6 +30,8 @@ interface CaregiverPortalViewProps {
   currentStaffId: string;
   onChangeActiveStaff?: (staffId: string) => void;
   onUpdateStatus: (id: string, status: AppointmentStatus, additional?: Partial<Appointment>) => Promise<void> | void;
+  onOpenMessages?: () => void;
+  unreadMessagesCount?: number;
 }
 
 type TabType = 'today' | 'upcoming' | 'completed';
@@ -39,6 +41,8 @@ export const CaregiverPortalView: React.FC<CaregiverPortalViewProps> = ({
   staffList,
   currentStaffId,
   onUpdateStatus,
+  onOpenMessages,
+  unreadMessagesCount = 0,
 }) => {
   const TODAY_STR = getTodayDateStr();
   const [activeTab, setActiveTab] = useState<TabType>('today');
@@ -275,15 +279,37 @@ export const CaregiverPortalView: React.FC<CaregiverPortalViewProps> = ({
         </div>
 
         {/* Operational shift metrics strip */}
-        <div className="pt-2.5 border-t border-teal-800 flex items-center justify-between text-xs text-teal-200">
-          <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>Active Shift ({getDisplayTodayLabel()})</span>
+        <div className="pt-2.5 border-t border-teal-800 flex items-center justify-between gap-2 text-xs text-teal-200">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+            <span className="truncate">Active Shift ({getDisplayTodayLabel()})</span>
           </div>
-          <div className="font-semibold text-white">
+          <div className="font-semibold text-white shrink-0">
             {todayVisits.length} {todayVisits.length === 1 ? 'Visit' : 'Visits'} Assigned
           </div>
         </div>
+
+        {/* One-tap Message / Send Photo to Owner shortcut */}
+        {onOpenMessages && (
+          <button
+            type="button"
+            onClick={onOpenMessages}
+            className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-teal-700/90 text-white text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <MessageSquare className="w-4 h-4 text-teal-200 shrink-0" />
+              <span>Message or Send Photo to Owner</span>
+            </span>
+            <span className="flex items-center gap-1.5 shrink-0">
+              {unreadMessagesCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-400 text-teal-950 text-[10px] font-bold tabular-nums">
+                  {unreadMessagesCount} new
+                </span>
+              )}
+              <ChevronRight className="w-4 h-4 text-teal-200" />
+            </span>
+          </button>
+        )}
       </div>
 
       {/* Mobile-First Navigation Segmented Tab Bar */}

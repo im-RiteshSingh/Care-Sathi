@@ -6,7 +6,10 @@ import {
   AgencySettings,
   Appointment,
   AppointmentStatus,
+  ChatMessage,
   EmployeeInvitation,
+  EraseEmployeeOptions,
+  EraseEmployeeTarget,
   Patient,
   ServiceItem,
   StaffMember,
@@ -14,7 +17,7 @@ import {
   UserRole,
   UserSession,
 } from './types';
-import { auth } from './lib/firebase';
+import { auth, isPlatformAdminUser } from './lib/firebase';
 import {
   acceptInvitation,
   addAppointmentNoteFirestore,
@@ -37,6 +40,8 @@ import {
   updateAppointmentStatusFirestore,
   updateMemberStatus,
 } from './services/firestoreService';
+import { clearMessageMediaCache, subscribeAgencyMessages } from './services/messageService';
+import { eraseEmployeeDataFirestore } from './services/adminService';
 import { setActiveActorDescription } from './services/storageService';
 import { getDisplayTodayLabel, getTodayDateStr } from './services/validation';
 import { Header } from './components/common/Header';
@@ -51,11 +56,13 @@ import { StaffView } from './components/staff/StaffView';
 import { StaffModal } from './components/staff/StaffModal';
 import { ServicesView } from './components/services/ServicesView';
 import { CaregiverPortalView } from './components/caregiver/CaregiverPortalView';
+import { MessagesView } from './components/messages/MessagesView';
 import { ReportsView } from './components/reports/ReportsView';
 import { SettingsView } from './components/settings/SettingsView';
 import { InvoiceModal } from './components/invoices/InvoiceModal';
 import { AuthScreen, AuthGateMode } from './components/auth/AuthModal';
 import { AuditLedgerModal } from './components/audit/AuditLedgerModal';
+import { DeveloperConsoleView } from './components/admin/DeveloperConsoleView';
 import { Menu, ShieldAlert, Loader2 } from 'lucide-react';
 
 const EMPTY_SETTINGS: AgencySettings = {
@@ -93,6 +100,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [permissionError, setPermissionError] = useState<string | null>(null);
   const [workspaceLoading, setWorkspaceLoading] = useState<boolean>(false);
+  const [standaloneDevConsole, setStandaloneDevConsole] = useState<boolean>(false);
 
   // Real-time Tenant-Scoped Firestore Collections
   const [appointments, setAppointments] = useState<Appointment[]>([]);
@@ -104,6 +112,7 @@ export default function App() {
   const [memberships, setMemberships] = useState<AgencyMembership[]>([]);
   const [invitations, setInvitations] = useState<EmployeeInvitation[]>([]);
   const [auditLogs, setAuditLogs] = useState<ActivityLogEntry[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
 
   // Modals State
   const [selectedAppointmentId, setSelectedAppointmentId] = useState<string | null>(null);
@@ -168,6 +177,9 @@ export default function App() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
+      if (!user) {
+        setStandaloneDevConsole(false);
+      }
       setAuthLoading(true);
       await resolveMembershipForUser(user);
     });
@@ -194,6 +206,8 @@ export default function App() {
     setActiveTab(newMembership.role === 'STAFF' ? 'caregiver-portal' : 'dashboard');
   }, []);
 
+  const isPlatformAdmin = isPlatformAdminUser(firebaseUser);
+
   // Determine authentication / access gate state
   const authGateMode: AuthGateMode | null = useMemo(() => {
     if (!firebaseUser) return 'unauthenticated';
@@ -217,6 +231,8 @@ export default function App() {
       setMemberships([]);
       setInvitations([]);
       setAuditLogs([]);
+      setMessages([]);
+      clearMessageMediaCache();
       return;
     }
 
@@ -224,12 +240,17 @@ export default function App() {
     setActiveActorDescription(`${membership.name} (${membership.role})`);
 
     // Force compliant initial tab for authenticated role
-    if (membership.role === 'STAFF') {
+    if (
+      membership.role === 'STAFF' &&
+      activeTab !== 'caregiver-portal' &&
+      activeTab !== 'messages' &&
+      !(isPlatformAdmin && activeTab === 'developer-console')
+    ) {
       setActiveTab('caregiver-portal');
     } else if (membership.role === 'ADMIN' && (activeTab === 'reports' || activeTab === 'settings')) {
       setActiveTab('dashboard');
-    } else if (activeTab === 'caregiver-portal') {
-      // Allow Owner/Admin only if explicitly navigated; default stays dashboard
+    } else if (activeTab === 'developer-console' && !isPlatformAdmin) {
+      setActiveTab(membership.role === 'STAFF' ? 'caregiver-portal' : 'dashboard');
     }
 
     const unsubscribe = subscribeAgencyWorkspace(membership, {
@@ -254,8 +275,15 @@ export default function App() {
       },
     });
 
+    const unsubscribeMessages = subscribeAgencyMessages(
+      membership,
+      (msgs) => setMessages(msgs),
+      (msg) => setPermissionError(msg)
+    );
+
     return () => {
       unsubscribe();
+      unsubscribeMessages();
     };
   }, [authGateMode, membership]);
 
@@ -274,6 +302,25 @@ export default function App() {
     );
   }
 
+  // Allow verified bootstrapped developer direct access to Developer Console even without an agency membership
+  if (standaloneDevConsole && isPlatformAdmin) {
+    return (
+      <DeveloperConsoleView
+        currentUser={firebaseUser}
+        activeAgencyId={membership?.agencyId}
+        standalone
+        onReturnToAgencySetup={() => setStandaloneDevConsole(false)}
+        onSignOut={async () => {
+          clearMessageMediaCache();
+          setStandaloneDevConsole(false);
+          await logoutFirebase(membership);
+          setMembership(null);
+          setMessages([]);
+        }}
+      />
+    );
+  }
+
   // Render production AuthScreen whenever user is unauthenticated / unverified / deactivated
   if (authGateMode !== null) {
     return (
@@ -282,6 +329,34 @@ export default function App() {
         firebaseUser={firebaseUser}
         membership={membership}
         inviteId={inviteId}
+        isPlatformAdmin={isPlatformAdmin}
+        onOpenDeveloperConsole={isPlatformAdmin ? () => setStandaloneDevConsole(true) : undefined}
+        onOnboardingComplete={handleOnboardingComplete}
+        onRefreshAuth={handleRefreshAuth}
+      />
+    );
+  }
+
+  // Real-time agency suspension lock screen (keeps subscription alive so reactivation unlocks immediately)
+  const isAgencySuspended = Boolean(
+    membership && settings.status === 'Suspended' && settings.agencyId === membership.agencyId
+  );
+  if (isAgencySuspended && !(isPlatformAdmin && activeTab === 'developer-console')) {
+    return (
+      <AuthScreen
+        mode="agency_suspended"
+        firebaseUser={firebaseUser}
+        membership={membership}
+        inviteId={inviteId}
+        suspendedAgencyName={settings.agencyName || membership?.agencyName}
+        isPlatformAdmin={isPlatformAdmin}
+        onOpenDeveloperConsole={
+          isPlatformAdmin
+            ? () => {
+                setActiveTab('developer-console');
+              }
+            : undefined
+        }
         onOnboardingComplete={handleOnboardingComplete}
         onRefreshAuth={handleRefreshAuth}
       />
@@ -311,12 +386,26 @@ export default function App() {
     : null;
 
   const unassignedCount = appointments.filter((a) => !a.caregiverId && a.status !== 'Cancelled').length;
+  const unreadMessagesCount = messages.filter(
+    (m) => m.senderUid !== activeMember.userId && !m.seen
+  ).length;
 
   // Navigation guard
   const handleNavigate = (tab: string) => {
     setPermissionError(null);
-    if (currentRole === 'STAFF' && tab !== 'caregiver-portal') {
-      setPermissionError("Access Restricted: Caregivers are permitted only to access 'My Visits'.");
+    if (tab === 'developer-console') {
+      if (!isPlatformAdmin) {
+        setPermissionError(
+          'Access Restricted: The Developer Console is locked to the verified platform administrator.'
+        );
+        return;
+      }
+      setActiveTab(tab);
+      setMobileMenuOpen(false);
+      return;
+    }
+    if (currentRole === 'STAFF' && tab !== 'caregiver-portal' && tab !== 'messages') {
+      setPermissionError("Access Restricted: Caregivers can access only 'My Visits' and 'Message Owner'.");
       return;
     }
     if (currentRole === 'ADMIN' && (tab === 'reports' || tab === 'settings')) {
@@ -330,8 +419,11 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    clearMessageMediaCache();
+    setStandaloneDevConsole(false);
     await logoutFirebase(activeMember);
     setMembership(null);
+    setMessages([]);
     setSelectedAppointmentId(null);
     setInvoiceAppointment(null);
   };
@@ -477,6 +569,14 @@ export default function App() {
     }
   };
 
+  const handleEraseEmployee = async (
+    target: EraseEmployeeTarget,
+    options: EraseEmployeeOptions
+  ) => {
+    setPermissionError(null);
+    return eraseEmployeeDataFirestore(target, options, activeMember);
+  };
+
   const handleOpenScheduleForPatient = (patientId: string) => {
     setPreselectedPatientId(patientId);
     setPreselectedDate(getTodayDateStr());
@@ -493,6 +593,8 @@ export default function App() {
         activeTab={activeTab}
         onNavigate={handleNavigate}
         unassignedCount={unassignedCount}
+        unreadMessagesCount={unreadMessagesCount}
+        isPlatformAdmin={isPlatformAdmin}
         onLogout={handleLogout}
         onOpenAuditLedger={() => setIsAuditLedgerOpen(true)}
       />
@@ -506,8 +608,10 @@ export default function App() {
             collapsed={sidebarCollapsed}
             onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
             unassignedCount={unassignedCount}
+            unreadMessagesCount={unreadMessagesCount}
             currentRole={currentRole}
             agencySettings={settings}
+            isPlatformAdmin={isPlatformAdmin}
           />
         </div>
 
@@ -521,8 +625,10 @@ export default function App() {
                 collapsed={false}
                 onToggleCollapse={() => setMobileMenuOpen(false)}
                 unassignedCount={unassignedCount}
+                unreadMessagesCount={unreadMessagesCount}
                 currentRole={currentRole}
                 agencySettings={settings}
+                isPlatformAdmin={isPlatformAdmin}
               />
             </div>
             <div className="flex-1" onClick={() => setMobileMenuOpen(false)} />
@@ -631,6 +737,8 @@ export default function App() {
                   onCreateInvitation={handleCreateInvitation}
                   onRevokeInvitation={handleRevokeInvitation}
                   onUpdateMemberStatus={handleUpdateMemberStatus}
+                  messages={messages}
+                  onEraseEmployee={currentRole === 'OWNER' ? handleEraseEmployee : undefined}
                 />
               )}
 
@@ -651,6 +759,18 @@ export default function App() {
                   staffList={staff}
                   currentStaffId={currentStaffId}
                   onUpdateStatus={handleUpdateStatus}
+                  onOpenMessages={() => handleNavigate('messages')}
+                  unreadMessagesCount={unreadMessagesCount}
+                />
+              )}
+
+              {activeTab === 'messages' && (
+                <MessagesView
+                  membership={activeMember}
+                  agencySettings={settings}
+                  staffList={staff}
+                  memberships={memberships}
+                  messages={messages}
                 />
               )}
 
@@ -665,6 +785,13 @@ export default function App() {
 
               {activeTab === 'settings' && currentRole === 'OWNER' && (
                 <SettingsView settings={settings} onSaveSettings={handleSaveSettings} />
+              )}
+
+              {activeTab === 'developer-console' && isPlatformAdmin && (
+                <DeveloperConsoleView
+                  currentUser={firebaseUser}
+                  activeAgencyId={activeMember.agencyId}
+                />
               )}
             </>
           )}

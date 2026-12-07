@@ -10,6 +10,7 @@ import {
   calculateEndTime,
 } from '../src/services/validation';
 import { checkAppointmentConflict } from '../src/services/storageService';
+import { isSafeImageDataUrl } from '../src/services/imageUtils';
 import type { Appointment, StaffMember } from '../src/types';
 
 const SAMPLE_STAFF: StaffMember[] = [
@@ -228,7 +229,7 @@ test('Caregiver & patient double-booking prevention rules', () => {
   assert.match(patientDoubleBooked.reason || '', /Patient Schedule Conflict/i);
 });
 
-test('Firestore Security Rules define strict multi-tenant & RBAC protections across all 11 collections', () => {
+test('Firestore Security Rules define strict multi-tenant & RBAC protections across all 13 collections', () => {
   const rulesText = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf-8');
   const requiredCollections = [
     'agencies',
@@ -242,6 +243,8 @@ test('Firestore Security Rules define strict multi-tenant & RBAC protections acr
     'appointment_events',
     'audit_logs',
     'invitations',
+    'messages',
+    'message_media',
   ];
   for (const col of requiredCollections) {
     assert.ok(
@@ -252,6 +255,84 @@ test('Firestore Security Rules define strict multi-tenant & RBAC protections acr
   assert.ok(rulesText.includes('email_verified == true'), 'Must require verified email');
   assert.ok(!rulesText.includes('allow read, write: if true'), 'Must not contain open rules');
   assert.ok(!rulesText.includes('allow read: if true'), 'Must not expose public read rules');
+  assert.ok(
+    rulesText.includes('isValidMessage(incoming())'),
+    'messages rules must validate incoming payloads via isValidMessage'
+  );
+  assert.ok(
+    rulesText.includes('isValidMessageMedia(incoming())'),
+    'message_media rules must validate incoming payloads via isValidMessageMedia'
+  );
+  assert.ok(
+    rulesText.includes('existing().senderUid != request.auth.uid'),
+    'messages update must prevent senders from marking their own messages seen'
+  );
+  assert.ok(
+    rulesText.includes('existing().seen == false') && rulesText.includes('incoming().seen == true'),
+    'messages seen status must be a one-way false -> true transition'
+  );
+
+  // Platform Admin, agency suspension, and permanent employee erasure guards
+  assert.ok(
+    rulesText.includes("function isPlatformAdmin()") &&
+      rulesText.includes("isVerified()") &&
+      rulesText.includes("request.auth.token.email == 'riteshlalganj4@gmail.com'"),
+    'isPlatformAdmin must strictly lock to verified bootstrapped developer email'
+  );
+  assert.ok(
+    rulesText.includes('function isAgencyActive()') &&
+      rulesText.includes(".data.status == 'Active'"),
+    'isAgencyActive must check agency document status == Active'
+  );
+  assert.ok(
+    rulesText.includes("'PLATFORM_ADMIN'"),
+    'audit_logs must support PLATFORM_ADMIN actorRole'
+  );
+  assert.ok(
+    rulesText.includes('request.query.limit <= 250'),
+    'Platform Admin list queries must enforce an explicit upper limit'
+  );
+  assert.ok(
+    rulesText.includes('userId != request.auth.uid') &&
+      rulesText.includes("existing().role != 'OWNER'"),
+    'users/memberships deletion must forbid self-deletion and OWNER deletion'
+  );
+
+  // Ensure private tenant collections do NOT leak to Platform Admin
+  const patientsBlock = rulesText.slice(
+    rulesText.indexOf('match /patients/{patientId}'),
+    rulesText.indexOf('match /staff/{staffId}')
+  );
+  assert.ok(!patientsBlock.includes('isPlatformAdmin'), 'patients must stay isolated from Platform Admin');
+
+  const messagesBlock = rulesText.slice(rulesText.indexOf('match /messages/{messageId}'));
+  assert.ok(
+    !messagesBlock.includes('isPlatformAdmin'),
+    'messages and message_media must stay isolated from Platform Admin'
+  );
+  assert.ok(
+    messagesBlock.includes('allow delete: if isVerified()') &&
+      messagesBlock.includes('isOwner()') &&
+      messagesBlock.includes('isAgencyActive()'),
+    'Owner of active agency must be authorized to erase messages and message_media'
+  );
+
+  // Server middleware suspension enforcement check
+  const serverText = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf-8');
+  assert.ok(
+    serverText.includes("agency.status === 'Suspended'"),
+    'server.ts requireAgencyManager must reject requests from suspended agencies'
+  );
+});
+
+test('Safe image data URL validator allows valid JPEG/PNG/WebP and rejects SVG/HTML/JS', () => {
+  assert.equal(isSafeImageDataUrl('data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD='), true);
+  assert.equal(isSafeImageDataUrl('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUA'), true);
+  assert.equal(isSafeImageDataUrl('data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAv'), true);
+  assert.equal(isSafeImageDataUrl('data:image/svg+xml;base64,PHN2Zy8+'), false);
+  assert.equal(isSafeImageDataUrl('data:text/html;base64,PHNjcmlwdD4='), false);
+  assert.equal(isSafeImageDataUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeImageDataUrl('https://evil.example/a.jpg'), false);
 });
 
 test('Live Express server enforces Firebase authentication on protected API endpoints', async () => {

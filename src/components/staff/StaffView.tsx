@@ -6,6 +6,10 @@ import {
   AgencyMembership,
   EmployeeInvitation,
   UserRole,
+  ChatMessage,
+  EraseEmployeeTarget,
+  EraseEmployeeOptions,
+  EraseEmployeeSummary,
 } from '../../types';
 import { getTodayDateStr, validateEmail, validateIndianPhone } from '../../services/validation';
 import {
@@ -27,8 +31,10 @@ import {
   Mail,
   Link2,
   Ban,
+  Trash2,
 } from 'lucide-react';
 import { StaffModal } from './StaffModal';
+import { EraseEmployeeModal } from './EraseEmployeeModal';
 
 interface StaffViewProps {
   staffList: StaffMember[];
@@ -51,6 +57,11 @@ interface StaffViewProps {
   }) => Promise<{ invitationId: string; inviteUrl: string }>;
   onRevokeInvitation: (inv: EmployeeInvitation) => Promise<void>;
   onUpdateMemberStatus: (target: AgencyMembership, nextStatus: 'Active' | 'Inactive') => Promise<void>;
+  messages?: ChatMessage[];
+  onEraseEmployee?: (
+    target: EraseEmployeeTarget,
+    options: EraseEmployeeOptions
+  ) => Promise<EraseEmployeeSummary>;
 }
 
 export const StaffView: React.FC<StaffViewProps> = ({
@@ -65,6 +76,8 @@ export const StaffView: React.FC<StaffViewProps> = ({
   onCreateInvitation,
   onRevokeInvitation,
   onUpdateMemberStatus,
+  messages = [],
+  onEraseEmployee,
 }) => {
   const TODAY_STR = getTodayDateStr();
   const [searchQuery, setSearchQuery] = useState('');
@@ -87,6 +100,109 @@ export const StaffView: React.FC<StaffViewProps> = ({
   const [generatedInviteUrl, setGeneratedInviteUrl] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const [eraseTarget, setEraseTarget] = useState<EraseEmployeeTarget | null>(null);
+  const [lastEraseSummary, setLastEraseSummary] = useState<EraseEmployeeSummary | null>(null);
+
+  const openEraseForStaff = (staff: StaffMember) => {
+    const emailLower = staff.email.trim().toLowerCase();
+    const linkedMember = memberships.find(
+      (m) =>
+        (staff.userId && m.userId === staff.userId) ||
+        m.staffId === staff.id ||
+        (emailLower && m.email.trim().toLowerCase() === emailLower)
+    );
+    if (linkedMember?.role === 'OWNER') return;
+    setEraseTarget({
+      name: staff.name,
+      email: staff.email || linkedMember?.email || '',
+      role: linkedMember?.role === 'ADMIN' ? 'ADMIN' : 'STAFF',
+      staffId: staff.id,
+      userId: linkedMember?.userId || staff.userId,
+      staffType: staff.type,
+    });
+  };
+
+  const openEraseForMember = (member: AgencyMembership) => {
+    if (member.role === 'OWNER') return;
+    const emailLower = member.email.trim().toLowerCase();
+    const linkedStaff = staffList.find(
+      (s) =>
+        (member.staffId && s.id === member.staffId) ||
+        s.userId === member.userId ||
+        (emailLower && s.email.trim().toLowerCase() === emailLower)
+    );
+    setEraseTarget({
+      name: member.name,
+      email: member.email,
+      role: member.role === 'ADMIN' ? 'ADMIN' : 'STAFF',
+      staffId: linkedStaff?.id || member.staffId,
+      userId: member.userId,
+      staffType: linkedStaff?.type,
+    });
+  };
+
+  const eraseCounts = useMemo(() => {
+    if (!eraseTarget) {
+      return { upcomingVisits: 0, pastVisits: 0, messages: 0, photos: 0, invitations: 0, leaveDates: 0 };
+    }
+    const emailLower = eraseTarget.email.trim().toLowerCase();
+    const targetStaff = eraseTarget.staffId
+      ? staffList.find((s) => s.id === eraseTarget.staffId)
+      : undefined;
+
+    let upcomingVisits = 0;
+    let pastVisits = 0;
+    if (eraseTarget.staffId) {
+      appointments.forEach((a) => {
+        if (a.caregiverId !== eraseTarget.staffId) return;
+        if (a.status === 'Scheduled' || a.status === 'Confirmed' || a.status === 'In Progress') {
+          upcomingVisits++;
+        } else {
+          pastVisits++;
+        }
+      });
+    }
+
+    const threadIds = new Set<string>(
+      [eraseTarget.staffId, eraseTarget.userId].filter((v): v is string => Boolean(v))
+    );
+    let msgCount = 0;
+    let photoCount = 0;
+    messages.forEach((m) => {
+      if (threadIds.has(m.threadId)) {
+        msgCount++;
+        if (m.hasPhoto) photoCount++;
+      }
+    });
+
+    const invCount = invitations.filter((inv) => {
+      const invEmail = inv.email.trim().toLowerCase();
+      return (
+        (emailLower && invEmail === emailLower) ||
+        (eraseTarget.staffId && inv.staffId === eraseTarget.staffId) ||
+        (eraseTarget.userId && inv.acceptedByUid === eraseTarget.userId)
+      );
+    }).length;
+
+    return {
+      upcomingVisits,
+      pastVisits,
+      messages: msgCount,
+      photos: photoCount,
+      invitations: invCount,
+      leaveDates: targetStaff?.leaveDates?.length || 0,
+    };
+  }, [eraseTarget, staffList, appointments, messages, invitations]);
+
+  const handleConfirmErase = async (options: EraseEmployeeOptions) => {
+    if (!eraseTarget || !onEraseEmployee) return;
+    const summary = await onEraseEmployee(eraseTarget, options);
+    if (selectedStaffForSchedule && selectedStaffForSchedule.id === eraseTarget.staffId) {
+      setSelectedStaffForSchedule(null);
+    }
+    setEraseTarget(null);
+    setLastEraseSummary(summary);
+  };
 
   const filteredStaff = useMemo(() => {
     return staffList.filter((s) => {
@@ -224,8 +340,48 @@ export const StaffView: React.FC<StaffViewProps> = ({
       {actionFeedback && (
         <div className="p-3 bg-teal-50 border border-teal-200 rounded-xl text-teal-900 text-xs flex items-center justify-between">
           <span>{actionFeedback}</span>
-          <button type="button" onClick={() => setActionFeedback(null)} className="font-bold ml-2">
+          <button type="button" onClick={() => setActionFeedback(null)} className="font-bold ml-2 cursor-pointer">
             ✕
+          </button>
+        </div>
+      )}
+
+      {lastEraseSummary && (
+        <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-950 text-xs flex items-start justify-between gap-3">
+          <div className="space-y-1">
+            <p className="font-bold text-rose-900">
+              Permanently erased data for {lastEraseSummary.employeeName} ({lastEraseSummary.employeeRole})
+            </p>
+            <p className="text-rose-800 leading-relaxed">
+              Removed:{' '}
+              {[
+                lastEraseSummary.deletedMembership ? 'agency membership' : null,
+                lastEraseSummary.deletedUserProfile ? 'user profile' : null,
+                lastEraseSummary.deletedStaffRecord ? 'staff roster' : null,
+                lastEraseSummary.deletedMessages > 0 ? `${lastEraseSummary.deletedMessages} message(s)` : null,
+                lastEraseSummary.deletedPhotos > 0 ? `${lastEraseSummary.deletedPhotos} photo(s)` : null,
+                lastEraseSummary.deletedLeaveRecords > 0 ? `${lastEraseSummary.deletedLeaveRecords} leave record(s)` : null,
+                lastEraseSummary.deletedInvitations > 0 ? `${lastEraseSummary.deletedInvitations} invitation(s)` : null,
+                lastEraseSummary.unassignedUpcomingVisits > 0 ? `${lastEraseSummary.unassignedUpcomingVisits} upcoming visit(s) unassigned` : null,
+                lastEraseSummary.anonymizedPastVisits > 0 ? `${lastEraseSummary.anonymizedPastVisits} past visit(s) anonymized` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ') || 'core employee record'}
+              . Audit log recorded.
+            </p>
+            {lastEraseSummary.hadAuthAccount && (
+              <p className="text-[11px] text-rose-700">
+                All agency access is revoked immediately. To also delete the email login entry ({lastEraseSummary.employeeEmail}), remove it in Firebase Console &rarr; Authentication &rarr; Users.
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setLastEraseSummary(null)}
+            className="p-1 text-rose-500 hover:text-rose-800 rounded cursor-pointer shrink-0"
+            aria-label="Dismiss erasure summary"
+          >
+            <X className="w-4 h-4" />
           </button>
         </div>
       )}
@@ -380,11 +536,32 @@ export const StaffView: React.FC<StaffViewProps> = ({
                         setSelectedStaffForEdit(staff);
                         setIsModalOpen(true);
                       }}
-                      className="p-1.5 text-neutral-500 hover:text-neutral-800 hover:bg-neutral-100 rounded-md transition-colors"
+                      className="p-1.5 text-neutral-500 hover:text-neutral-800 hover:bg-neutral-100 rounded-md transition-colors cursor-pointer"
                       title="Edit Staff Member"
                     >
                       <Edit2 className="w-4 h-4" />
                     </button>
+
+                    {currentRole === 'OWNER' &&
+                      onEraseEmployee &&
+                      !memberships.some(
+                        (m) =>
+                          m.role === 'OWNER' &&
+                          ((staff.userId && m.userId === staff.userId) ||
+                            m.staffId === staff.id ||
+                            (staff.email &&
+                              m.email.trim().toLowerCase() === staff.email.trim().toLowerCase()))
+                      ) && (
+                        <button
+                          type="button"
+                          onClick={() => openEraseForStaff(staff)}
+                          className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                          title="Permanently Erase Employee Data"
+                          aria-label={`Erase data for ${staff.name}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
                   </div>
                 </div>
               </div>
@@ -524,27 +701,40 @@ export const StaffView: React.FC<StaffViewProps> = ({
                 </div>
 
                 {currentRole === 'OWNER' && m.role !== 'OWNER' && (
-                  <button
-                    type="button"
-                    onClick={() => onUpdateMemberStatus(m, m.status === 'Active' ? 'Inactive' : 'Active')}
-                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
-                      m.status === 'Active'
-                        ? 'text-rose-800 bg-rose-50 hover:bg-rose-100 border-rose-200'
-                        : 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'
-                    }`}
-                  >
-                    {m.status === 'Active' ? (
-                      <>
-                        <UserX className="w-3 h-3" />
-                        <span>Deactivate</span>
-                      </>
-                    ) : (
-                      <>
-                        <UserCheck className="w-3 h-3" />
-                        <span>Reactivate</span>
-                      </>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateMemberStatus(m, m.status === 'Active' ? 'Inactive' : 'Active')}
+                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border flex items-center gap-1 cursor-pointer transition-colors ${
+                        m.status === 'Active'
+                          ? 'text-amber-900 bg-amber-50 hover:bg-amber-100 border-amber-200'
+                          : 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'
+                      }`}
+                    >
+                      {m.status === 'Active' ? (
+                        <>
+                          <UserX className="w-3 h-3" />
+                          <span>Deactivate</span>
+                        </>
+                      ) : (
+                        <>
+                          <UserCheck className="w-3 h-3" />
+                          <span>Reactivate</span>
+                        </>
+                      )}
+                    </button>
+                    {onEraseEmployee && (
+                      <button
+                        type="button"
+                        onClick={() => openEraseForMember(m)}
+                        className="p-1.5 text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-md cursor-pointer transition-colors"
+                        title="Permanently Erase Employee Data"
+                        aria-label={`Erase data for ${m.name}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     )}
-                  </button>
+                  </div>
                 )}
               </div>
             ))}
@@ -794,13 +984,23 @@ export const StaffView: React.FC<StaffViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedStaffForSchedule(null)}
-                className="px-4 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-neutral-200 rounded-lg hover:bg-neutral-100"
+                className="px-4 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-neutral-200 rounded-lg hover:bg-neutral-100 cursor-pointer"
               >
                 Close
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {/* Owner-Only Permanent Employee Data Erasure Modal */}
+      {currentRole === 'OWNER' && eraseTarget && onEraseEmployee && (
+        <EraseEmployeeModal
+          target={eraseTarget}
+          counts={eraseCounts}
+          onCancel={() => setEraseTarget(null)}
+          onConfirm={handleConfirmErase}
+        />
       )}
     </div>
   );

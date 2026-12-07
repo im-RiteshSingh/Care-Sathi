@@ -248,13 +248,61 @@
         "agencyId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "actorName": { "type": "string", "maxLength": 120 },
-        "actorRole": { "type": "string", "enum": ["OWNER", "ADMIN", "STAFF"] },
+        "actorRole": { "type": "string", "enum": ["OWNER", "ADMIN", "STAFF", "PLATFORM_ADMIN"] },
         "type": { "type": "string", "enum": ["STATUS_CHANGE", "ASSIGNMENT", "CREATED", "ISSUE_REPORTED", "NOTE_ADDED", "SECURITY"] },
         "action": { "type": "string", "minLength": 2, "maxLength": 240 },
         "details": { "type": "string", "maxLength": 600 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "agencyId", "actorUid", "actorName", "actorRole", "type", "action", "createdAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Private two-way message metadata between an agency Owner and a staff member or admin, with recipient seen receipts. Image bytes are stored separately in MessageMedia.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agencyId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "threadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "staffRole": { "type": "string", "enum": ["STAFF", "ADMIN"] },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "senderRole": { "type": "string", "enum": ["OWNER", "ADMIN", "STAFF"] },
+        "text": { "type": "string", "maxLength": 2000 },
+        "hasPhoto": { "type": "boolean" },
+        "mediaId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mediaMimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "mediaFileName": { "type": "string", "maxLength": 140 },
+        "mediaSizeBytes": { "type": "number" },
+        "seen": { "type": "boolean" },
+        "seenAt": { "type": "string", "format": "date-time" },
+        "seenByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seenByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "agencyId", "threadId", "staffName", "staffRole", "senderUid", "senderName", "senderRole", "text", "hasPhoto", "seen", "createdAt", "updatedAt"]
+    },
+    "MessageMedia": {
+      "title": "MessageMedia",
+      "description": "Immutable compressed photo attachment isolated from message metadata so seen receipts never rewrite image payloads.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agencyId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "threadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "messageId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "fileName": { "type": "string", "maxLength": 140 },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "sizeBytes": { "type": "number" },
+        "dataUrl": { "type": "string", "minLength": 30, "maxLength": 560000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "agencyId", "threadId", "messageId", "senderUid", "mimeType", "fileName", "width", "height", "sizeBytes", "dataUrl", "createdAt"]
     }
   },
   "firestore": {
@@ -301,6 +349,14 @@
     "/audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Immutable agency security and operational audit trail."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Agency-scoped private Owner-to-Staff and Staff-to-Owner messages with seen receipts."
+    },
+    "/message_media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MessageMedia" },
+      "description": "Agency-scoped immutable compressed photo attachments fetched on demand by thread participants."
     }
   }
 }
