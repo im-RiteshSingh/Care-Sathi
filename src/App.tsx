@@ -7,6 +7,7 @@ import {
   Appointment,
   AppointmentStatus,
   ChatMessage,
+  DeletePatientOptions,
   EmployeeInvitation,
   EraseEmployeeOptions,
   EraseEmployeeTarget,
@@ -25,6 +26,7 @@ import {
   completeOwnerOnboarding,
   createAppointmentServer,
   createEmployeeInvitation,
+  deletePatientFirestore,
   fetchMembership,
   getPendingOwnerSetup,
   logoutFirebase,
@@ -63,6 +65,7 @@ import { InvoiceModal } from './components/invoices/InvoiceModal';
 import { AuthScreen, AuthGateMode } from './components/auth/AuthModal';
 import { AuditLedgerModal } from './components/audit/AuditLedgerModal';
 import { DeveloperConsoleView } from './components/admin/DeveloperConsoleView';
+import { OfflineIndicator } from './components/common/OfflineIndicator';
 import { Menu, ShieldAlert, Loader2 } from 'lucide-react';
 
 const EMPTY_SETTINGS: AgencySettings = {
@@ -305,35 +308,41 @@ export default function App() {
   // Allow verified bootstrapped developer direct access to Developer Console even without an agency membership
   if (standaloneDevConsole && isPlatformAdmin) {
     return (
-      <DeveloperConsoleView
-        currentUser={firebaseUser}
-        activeAgencyId={membership?.agencyId}
-        standalone
-        onReturnToAgencySetup={() => setStandaloneDevConsole(false)}
-        onSignOut={async () => {
-          clearMessageMediaCache();
-          setStandaloneDevConsole(false);
-          await logoutFirebase(membership);
-          setMembership(null);
-          setMessages([]);
-        }}
-      />
+      <>
+        <DeveloperConsoleView
+          currentUser={firebaseUser}
+          activeAgencyId={membership?.agencyId}
+          standalone
+          onReturnToAgencySetup={() => setStandaloneDevConsole(false)}
+          onSignOut={async () => {
+            clearMessageMediaCache();
+            setStandaloneDevConsole(false);
+            await logoutFirebase(membership);
+            setMembership(null);
+            setMessages([]);
+          }}
+        />
+        <OfflineIndicator />
+      </>
     );
   }
 
   // Render production AuthScreen whenever user is unauthenticated / unverified / deactivated
   if (authGateMode !== null) {
     return (
-      <AuthScreen
-        mode={authGateMode}
-        firebaseUser={firebaseUser}
-        membership={membership}
-        inviteId={inviteId}
-        isPlatformAdmin={isPlatformAdmin}
-        onOpenDeveloperConsole={isPlatformAdmin ? () => setStandaloneDevConsole(true) : undefined}
-        onOnboardingComplete={handleOnboardingComplete}
-        onRefreshAuth={handleRefreshAuth}
-      />
+      <>
+        <AuthScreen
+          mode={authGateMode}
+          firebaseUser={firebaseUser}
+          membership={membership}
+          inviteId={inviteId}
+          isPlatformAdmin={isPlatformAdmin}
+          onOpenDeveloperConsole={isPlatformAdmin ? () => setStandaloneDevConsole(true) : undefined}
+          onOnboardingComplete={handleOnboardingComplete}
+          onRefreshAuth={handleRefreshAuth}
+        />
+        <OfflineIndicator />
+      </>
     );
   }
 
@@ -497,6 +506,11 @@ export default function App() {
     setIsAddPatientOpen(false);
   };
 
+  const handleDeletePatient = async (patient: Patient, options: DeletePatientOptions) => {
+    setPermissionError(null);
+    return deletePatientFirestore(patient, options, activeMember);
+  };
+
   const handleSaveStaff = async (
     staffData: Omit<StaffMember, 'id' | 'joinedDate' | 'assignedAppointmentsCount' | 'leaveDates'> & {
       id?: string;
@@ -518,11 +532,7 @@ export default function App() {
 
   const handleSaveService = async (serviceData: Omit<ServiceItem, 'id'> & { id?: string }) => {
     setPermissionError(null);
-    try {
-      await saveServiceFirestore(serviceData, activeMember);
-    } catch (e) {
-      setPermissionError(e instanceof Error ? e.message : 'Unable to save service tariff.');
-    }
+    await saveServiceFirestore(serviceData, activeMember);
   };
 
   const handleSaveSettings = async (newSettings: AgencySettings) => {
@@ -717,7 +727,9 @@ export default function App() {
                   patients={patients}
                   appointments={appointments}
                   services={services}
+                  currentRole={currentRole}
                   onSavePatient={handleSavePatient}
+                  onDeletePatient={currentRole === 'OWNER' ? handleDeletePatient : undefined}
                   onScheduleAppointment={handleOpenScheduleForPatient}
                   onSelectAppointment={(apt) => setSelectedAppointmentId(apt.id)}
                   onOpenInvoice={(apt) => setInvoiceAppointment(apt)}
@@ -745,6 +757,7 @@ export default function App() {
               {activeTab === 'services' && currentRole !== 'STAFF' && (
                 <ServicesView
                   services={services}
+                  currentRole={currentRole}
                   onSaveService={handleSaveService}
                   onOpenCreateAppointment={() => {
                     setPreselectedPatientId(undefined);
@@ -874,6 +887,9 @@ export default function App() {
           onClose={() => setIsAuditLedgerOpen(false)}
         />
       )}
+
+      {/* Offline Connectivity Banner */}
+      <OfflineIndicator />
     </div>
   );
 }

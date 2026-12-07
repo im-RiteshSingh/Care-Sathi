@@ -304,6 +304,25 @@ test('Firestore Security Rules define strict multi-tenant & RBAC protections acr
     rulesText.indexOf('match /staff/{staffId}')
   );
   assert.ok(!patientsBlock.includes('isPlatformAdmin'), 'patients must stay isolated from Platform Admin');
+  assert.ok(
+    patientsBlock.includes(
+      'allow delete: if isValidId(patientId) && isOwner() && isAgencyActive() && existing().agencyId == memberAgencyId();'
+    ),
+    'patients delete must be restricted to active agency OWNER'
+  );
+
+  const servicesBlock = rulesText.slice(
+    rulesText.indexOf('match /services/{serviceId}'),
+    rulesText.indexOf('match /appointments/{appointmentId}')
+  );
+  assert.ok(
+    servicesBlock.includes('allow create:') &&
+      servicesBlock.includes('allow update:') &&
+      servicesBlock.includes('isAgencyManager()') &&
+      servicesBlock.includes('isAgencyActive()') &&
+      servicesBlock.includes('isValidService(incoming())'),
+    'services create/update must allow active agency managers with schema validation'
+  );
 
   const messagesBlock = rulesText.slice(rulesText.indexOf('match /messages/{messageId}'));
   assert.ok(

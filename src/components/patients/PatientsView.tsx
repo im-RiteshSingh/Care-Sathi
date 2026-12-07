@@ -1,22 +1,34 @@
 import React, { useState, useMemo } from 'react';
-import { Patient, Appointment, ServiceItem } from '../../types';
+import {
+  Patient,
+  Appointment,
+  ServiceItem,
+  UserRole,
+  DeletePatientOptions,
+  DeletePatientSummary,
+} from '../../types';
 import { getTodayDateStr } from '../../services/validation';
-import { 
-  Search, 
-  Phone, 
-  MapPin, 
-  Edit2, 
-  Eye, 
-  UserPlus
+import {
+  Search,
+  Phone,
+  MapPin,
+  Edit2,
+  Eye,
+  UserPlus,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { PatientFormModal } from './PatientFormModal';
 import { PatientDetailModal } from './PatientDetailModal';
+import { DeletePatientModal } from './DeletePatientModal';
 
 interface PatientsViewProps {
   patients: Patient[];
   appointments: Appointment[];
   services: ServiceItem[];
+  currentRole?: UserRole;
   onSavePatient: (patientData: Omit<Patient, 'id' | 'registeredDate'> & { id?: string }) => Promise<void> | void;
+  onDeletePatient?: (patient: Patient, options: DeletePatientOptions) => Promise<DeletePatientSummary>;
   onScheduleAppointment: (patientId: string) => void;
   onSelectAppointment: (apt: Appointment) => void;
   onOpenInvoice?: (apt: Appointment) => void;
@@ -26,7 +38,9 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
   patients,
   appointments,
   services,
+  currentRole = 'ADMIN',
   onSavePatient,
+  onDeletePatient,
   onScheduleAppointment,
   onSelectAppointment,
   onOpenInvoice,
@@ -36,7 +50,35 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
   const [localityFilter, setLocalityFilter] = useState('');
   const [selectedPatientForView, setSelectedPatientForView] = useState<Patient | null>(null);
   const [selectedPatientForEdit, setSelectedPatientForEdit] = useState<Patient | null>(null);
+  const [patientToDelete, setPatientToDelete] = useState<Patient | null>(null);
+  const [lastDeleteSummary, setLastDeleteSummary] = useState<DeletePatientSummary | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+
+  const canDeletePatients = currentRole === 'OWNER' && Boolean(onDeletePatient);
+
+  const deleteVisitCounts = useMemo(() => {
+    if (!patientToDelete) return { upcoming: 0, past: 0 };
+    let upcoming = 0;
+    let past = 0;
+    appointments.forEach((a) => {
+      if (a.patientId !== patientToDelete.id) return;
+      if (a.status === 'Scheduled' || a.status === 'Confirmed' || a.status === 'In Progress') {
+        upcoming++;
+      } else {
+        past++;
+      }
+    });
+    return { upcoming, past };
+  }, [patientToDelete, appointments]);
+
+  const handleConfirmDelete = async (options: DeletePatientOptions) => {
+    if (!patientToDelete || !onDeletePatient) return;
+    const summary = await onDeletePatient(patientToDelete, options);
+    if (selectedPatientForView?.id === patientToDelete.id) setSelectedPatientForView(null);
+    if (selectedPatientForEdit?.id === patientToDelete.id) setSelectedPatientForEdit(null);
+    setPatientToDelete(null);
+    setLastDeleteSummary(summary);
+  };
 
   // Localities list for filter
   const localities = useMemo(() => {
@@ -88,12 +130,44 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
         <button
           type="button"
           onClick={() => setIsCreateOpen(true)}
-          className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-lg shadow-xs transition-colors shrink-0"
+          className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-800 hover:bg-teal-900 rounded-lg shadow-xs transition-colors shrink-0 cursor-pointer"
         >
           <UserPlus className="w-4 h-4" />
           <span>Add New Patient</span>
         </button>
       </div>
+
+      {lastDeleteSummary && (
+        <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-950 text-xs flex items-start justify-between gap-3">
+          <div className="space-y-0.5">
+            <p className="font-bold text-rose-900">
+              Permanently deleted patient record: {lastDeleteSummary.patientName}
+            </p>
+            <p className="text-rose-800">
+              {[
+                lastDeleteSummary.deletedPatientRecord ? 'Patient profile removed' : null,
+                lastDeleteSummary.deletedUpcomingAppointments > 0
+                  ? `${lastDeleteSummary.deletedUpcomingAppointments} upcoming visit(s) deleted`
+                  : null,
+                lastDeleteSummary.deletedPastAppointments > 0
+                  ? `${lastDeleteSummary.deletedPastAppointments} past visit(s) deleted`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ') || 'Record removed'}
+              . Security audit log recorded.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLastDeleteSummary(null)}
+            className="p-1 text-rose-500 hover:text-rose-800 rounded cursor-pointer shrink-0"
+            aria-label="Dismiss delete summary"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Search and Filters Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-white border border-neutral-200 rounded-xl shadow-xs">
@@ -266,18 +340,32 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                               e.stopPropagation();
                               setSelectedPatientForEdit(patient);
                             }}
-                            className="p-1.5 text-neutral-500 hover:text-neutral-800 hover:bg-neutral-100 rounded-md transition-colors"
+                            className="p-1.5 text-neutral-500 hover:text-neutral-800 hover:bg-neutral-100 rounded-md transition-colors cursor-pointer"
                             title="Edit Patient"
                           >
                             <Edit2 className="w-4 h-4" />
                           </button>
+                          {canDeletePatients && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPatientToDelete(patient);
+                              }}
+                              className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                              title="Permanently Delete Patient"
+                              aria-label={`Delete patient ${patient.name}`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               onScheduleAppointment(patient.id);
                             }}
-                            className="px-2 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded transition-colors"
+                            className="px-2 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded transition-colors cursor-pointer"
                           >
                             + Book
                           </button>
@@ -302,6 +390,14 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
             setSelectedPatientForView(null);
             setSelectedPatientForEdit(p);
           }}
+          onDelete={
+            canDeletePatients
+              ? (p) => {
+                  setSelectedPatientForView(null);
+                  setPatientToDelete(p);
+                }
+              : undefined
+          }
           onScheduleAppointment={onScheduleAppointment}
           onSelectAppointment={onSelectAppointment}
           onOpenInvoice={onOpenInvoice}
@@ -318,6 +414,17 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
             setSelectedPatientForEdit(null);
           }}
           onSave={onSavePatient}
+        />
+      )}
+
+      {/* Owner-Only Permanent Delete Patient Modal */}
+      {canDeletePatients && patientToDelete && (
+        <DeletePatientModal
+          patient={patientToDelete}
+          upcomingCount={deleteVisitCounts.upcoming}
+          pastCount={deleteVisitCounts.past}
+          onCancel={() => setPatientToDelete(null)}
+          onConfirm={handleConfirmDelete}
         />
       )}
     </div>

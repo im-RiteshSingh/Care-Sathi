@@ -10,6 +10,7 @@ import {
   LogOut,
   MessageSquare,
 } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   currentRole: UserRole;
@@ -122,6 +123,9 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Zone 3: Authenticated User Session & Role Controls */}
       <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        {/* In-App PWA Install Button (hidden automatically once installed) */}
+        <PWAInstallButton variant="header" />
+
         {/* Quick Messages Button */}
         <button
           type="button"
@@ -284,6 +288,11 @@ export const Header: React.FC<HeaderProps> = ({
                     <span>Agency Profile & Settings</span>
                   </button>
                 )}
+
+                <PWAInstallButton
+                  variant="menu"
+                  onActionComplete={() => setShowUserMenu(false)}
+                />
 
                 <button
                   type="button"

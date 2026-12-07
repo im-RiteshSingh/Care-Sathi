@@ -10,7 +10,9 @@ import {
 import {
   collection,
   doc,
+  DocumentReference,
   getDoc,
+  getDocs,
   onSnapshot,
   query,
   serverTimestamp,
@@ -28,6 +30,8 @@ import {
   AgencySettings,
   Appointment,
   AppointmentStatus,
+  DeletePatientOptions,
+  DeletePatientSummary,
   EmployeeInvitation,
   Patient,
   ServiceItem,
@@ -1209,6 +1213,114 @@ export async function savePatientFirestore(
   }
 }
 
+export async function deletePatientFirestore(
+  patient: Patient,
+  options: DeletePatientOptions,
+  membership: AgencyMembership
+): Promise<DeletePatientSummary> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('A verified signed-in Agency Owner account is required.');
+  }
+  if (membership.role !== 'OWNER' || membership.status !== 'Active') {
+    throw new Error('Permission Denied: Only an active Agency Owner may permanently delete patient details.');
+  }
+
+  const agencyId = membership.agencyId;
+  const patientRef = doc(db, 'patients', patient.id);
+
+  let patientExists = false;
+  try {
+    const snap = await getDoc(patientRef);
+    if (snap.exists()) {
+      const data = snap.data();
+      if (data.agencyId !== agencyId) {
+        throw new Error('Cannot delete a patient record belonging to another agency.');
+      }
+      patientExists = true;
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Cannot delete')) throw err;
+    handleFirestoreError(err, OperationType.GET, `patients/${patient.id}`);
+  }
+
+  const upcomingRefs: DocumentReference[] = [];
+  const pastRefs: DocumentReference[] = [];
+
+  if (options.deleteUpcomingAppointments || options.deletePastAppointments) {
+    try {
+      const apptSnap = await getDocs(
+        query(
+          collection(db, 'appointments'),
+          where('agencyId', '==', agencyId),
+          where('patientId', '==', patient.id)
+        )
+      );
+      apptSnap.docs.forEach((d) => {
+        const status = String(d.data().status || '');
+        const isUpcoming =
+          status === 'Scheduled' || status === 'Confirmed' || status === 'In Progress';
+        if (isUpcoming && options.deleteUpcomingAppointments) {
+          upcomingRefs.push(d.ref);
+        } else if (!isUpcoming && options.deletePastAppointments) {
+          pastRefs.push(d.ref);
+        }
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, `appointments (patient ${patient.id})`);
+    }
+  }
+
+  const allDeleteRefs: DocumentReference[] = [
+    ...(patientExists ? [patientRef] : []),
+    ...upcomingRefs,
+    ...pastRefs,
+  ];
+
+  const CHUNK_SIZE = 80;
+  for (let i = 0; i < allDeleteRefs.length; i += CHUNK_SIZE) {
+    const chunk = allDeleteRefs.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    chunk.forEach((ref) => batch.delete(ref));
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `patients/${patient.id}`);
+    }
+  }
+
+  const auditId = slugifyId('audit', 'patient-del');
+  const detailParts = [
+    `Patient ID: ${patient.id}`,
+    patient.locality ? `Locality: ${patient.locality}` : null,
+    upcomingRefs.length > 0 ? `${upcomingRefs.length} upcoming appointment(s) deleted` : null,
+    pastRefs.length > 0 ? `${pastRefs.length} past appointment(s) deleted` : null,
+  ].filter(Boolean);
+
+  try {
+    await setDoc(doc(db, 'audit_logs', auditId), {
+      id: auditId,
+      agencyId,
+      actorUid: user.uid,
+      actorName: membership.name.slice(0, 120),
+      actorRole: 'OWNER',
+      type: 'SECURITY',
+      action: `Permanently deleted patient record: ${patient.name}`.slice(0, 240),
+      details: detailParts.join(' · ').slice(0, 600),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `audit_logs/${auditId}`);
+  }
+
+  return {
+    patientName: patient.name,
+    deletedPatientRecord: patientExists,
+    deletedUpcomingAppointments: upcomingRefs.length,
+    deletedPastAppointments: pastRefs.length,
+  };
+}
+
 export async function saveStaffFirestore(
   staffData: Omit<StaffMember, 'id' | 'joinedDate' | 'assignedAppointmentsCount' | 'leaveDates'> & { id?: string },
   membership: AgencyMembership
@@ -1281,40 +1393,80 @@ export async function saveServiceFirestore(
   membership: AgencyMembership
 ): Promise<void> {
   const user = auth.currentUser;
-  if (!user) throw new Error('Authentication required.');
+  if (!user || !user.emailVerified) {
+    throw new Error('Authentication required.');
+  }
+  if (membership.role !== 'OWNER' && membership.role !== 'ADMIN') {
+    throw new Error('Permission Denied: Only Agency Owner or Admin can manage care services.');
+  }
+
+  const cleanName = serviceData.name.trim().slice(0, 140);
+  const cleanCategory = (serviceData.category.trim() || 'General Care').slice(0, 80);
+  const cleanDescription = serviceData.description.trim().slice(0, 600);
+  const durationMinutes = Number(serviceData.durationMinutes);
+  const baseRateINR = Number(serviceData.baseRateINR);
+
+  if (!cleanName) {
+    throw new Error('Service name is required.');
+  }
+  if (!Number.isFinite(durationMinutes) || durationMinutes < 15 || durationMinutes > 1440) {
+    throw new Error('Duration must be between 15 and 1,440 minutes (24 hours).');
+  }
+  if (!Number.isFinite(baseRateINR) || baseRateINR < 0 || baseRateINR > 1000000) {
+    throw new Error('Base rate must be between ₹0 and ₹10,00,000.');
+  }
 
   const isUpdate = Boolean(serviceData.id);
-  const id = serviceData.id || slugifyId('srv', serviceData.name);
+  const id = serviceData.id || slugifyId('srv', cleanName);
+  const batch = writeBatch(db);
+
+  if (isUpdate) {
+    batch.update(doc(db, 'services', id), {
+      name: cleanName,
+      category: cleanCategory,
+      durationMinutes: Math.round(durationMinutes),
+      baseRateINR: Math.round(baseRateINR * 100) / 100,
+      billingType: serviceData.billingType,
+      description: cleanDescription,
+      requiredStaffType: serviceData.requiredStaffType,
+      isActive: Boolean(serviceData.isActive),
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(doc(db, 'services', id), {
+      id,
+      agencyId: membership.agencyId,
+      name: cleanName,
+      category: cleanCategory,
+      durationMinutes: Math.round(durationMinutes),
+      baseRateINR: Math.round(baseRateINR * 100) / 100,
+      billingType: serviceData.billingType,
+      description: cleanDescription,
+      requiredStaffType: serviceData.requiredStaffType,
+      isActive: Boolean(serviceData.isActive),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  const auditId = slugifyId('audit', 'service');
+  batch.set(doc(db, 'audit_logs', auditId), {
+    id: auditId,
+    agencyId: membership.agencyId,
+    actorUid: user.uid,
+    actorName: membership.name.slice(0, 120),
+    actorRole: membership.role,
+    type: isUpdate ? 'STATUS_CHANGE' : 'CREATED',
+    action: `${isUpdate ? 'Updated' : 'Added'} care service: ${cleanName}`.slice(0, 240),
+    details: `Category: ${cleanCategory} · Tariff: ₹${baseRateINR} (${serviceData.billingType}) · ${Math.round(durationMinutes)} mins · ${serviceData.isActive ? 'Active' : 'Inactive'}`.slice(
+      0,
+      600
+    ),
+    createdAt: serverTimestamp(),
+  });
 
   try {
-    if (isUpdate) {
-      await updateDoc(doc(db, 'services', id), {
-        name: serviceData.name.trim(),
-        category: serviceData.category.trim(),
-        durationMinutes: Number(serviceData.durationMinutes),
-        baseRateINR: Number(serviceData.baseRateINR),
-        billingType: serviceData.billingType,
-        description: serviceData.description.trim(),
-        requiredStaffType: serviceData.requiredStaffType,
-        isActive: Boolean(serviceData.isActive),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(doc(db, 'services', id), {
-        id,
-        agencyId: membership.agencyId,
-        name: serviceData.name.trim(),
-        category: serviceData.category.trim(),
-        durationMinutes: Number(serviceData.durationMinutes),
-        baseRateINR: Number(serviceData.baseRateINR),
-        billingType: serviceData.billingType,
-        description: serviceData.description.trim(),
-        requiredStaffType: serviceData.requiredStaffType,
-        isActive: Boolean(serviceData.isActive),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, isUpdate ? OperationType.UPDATE : OperationType.CREATE, `services/${id}`);
   }

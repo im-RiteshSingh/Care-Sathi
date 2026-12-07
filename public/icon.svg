@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="CareSaathi">
+  <defs>
+    <linearGradient id="cs-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f766e" />
+      <stop offset="100%" stop-color="#115e59" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#cs-bg)" />
+  <!-- Subtle inner border ring -->
+  <rect x="28" y="28" width="456" height="456" rx="88" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="6" />
+  <!-- Clean home roof silhouette -->
+  <path
+    d="M118 242 L256 122 L394 242"
+    fill="none"
+    stroke="#ffffff"
+    stroke-width="34"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Home walls -->
+  <path
+    d="M158 228 V366 C158 380 170 392 184 392 H328 C342 392 354 380 354 366 V228"
+    fill="none"
+    stroke="#ffffff"
+    stroke-width="30"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Care cross inside home -->
+  <rect x="236" y="232" width="40" height="112" rx="12" fill="#99f6e4" />
+  <rect x="200" y="268" width="112" height="40" rx="12" fill="#99f6e4" />
+</svg>

@@ -34,6 +34,7 @@ import {
   Shield,
   PauseCircle,
 } from 'lucide-react';
+import { PWAInstallButton } from '../common/PWAInstallButton';
 
 export type AuthGateMode =
   | 'unauthenticated'
@@ -849,6 +850,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               )}
             </>
           )}
+
+          {/* Mobile App Install Prompt (hidden automatically once installed) */}
+          <PWAInstallButton variant="banner" />
 
           {/* Security Footer */}
           <div className="pt-3 border-t border-neutral-100 flex items-center justify-between text-[10px] text-neutral-500">

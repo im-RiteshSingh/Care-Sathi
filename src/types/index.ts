@@ -305,3 +305,16 @@ export interface EraseEmployeeSummary {
   anonymizedPastVisits: number;
   hadAuthAccount: boolean;
 }
+
+export interface DeletePatientOptions {
+  deleteUpcomingAppointments: boolean;
+  deletePastAppointments: boolean;
+}
+
+export interface DeletePatientSummary {
+  patientName: string;
+  deletedPatientRecord: boolean;
+  deletedUpcomingAppointments: number;
+  deletedPastAppointments: number;
+}
+
